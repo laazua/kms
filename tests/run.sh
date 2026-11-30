@@ -9,7 +9,7 @@ export KMS_HARNESS_TEST=1
 
 CC_BIN=${CC:-gcc}
 CFLAGS="-std=c11 -Wall -Wextra -pthread"
-LIBS="-pthread"
+LIBS="-pthread -lcrypto"
 if [ "${KMS_TEST_STUB:-0}" = "1" ]; then
   CFLAGS="$CFLAGS -DKMS_TEST_STUB -I$ROOT/tests/stub"
 fi
@@ -35,6 +35,7 @@ run_c_suite() {
     $CC_BIN $CFLAGS -I"$ROOT/src" "$f" "$ROOT/src/pkcs11_adapter.c" "$ROOT/src/session_pool.c" \
       "$ROOT/src/key_manager.c" "$ROOT/src/crypto_ops.c" "$ROOT/src/mem_guard.c" \
       "$ROOT/src/key_rotation.c" "$ROOT/src/pin_provider.c" \
+      "$ROOT/src/csr_parser.c" "$ROOT/src/cert_policy.c" \
       "$ROOT/tests/stub/pkcs11.c" $LIBS -o "$bin"
     echo "== 运行 C 测试 $bin =="
     "$bin"

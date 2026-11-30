@@ -7,8 +7,6 @@
 ## todo（未实现）
 
 ### 阶段 3：CA 签发、CRL 与策略校验
-- C3-01 PKCS#10 CSR 解析 — 验收：解析样例 CSR
-- C3-02 Subject/SAN/KeyUsage/BasicConstraints 策略校验 — 验收：违规 CSR 被拒绝
 - C3-03 用 HSM 子 CA 私钥签发终端证书 — 验收：证书可验签
 - C3-04 签发子 CA 证书：CA:TRUE/FALSE、KeyUsage、CRLDistributionPoints — 验收：扩展字段正确
 - C3-05 OpenSSL ENGINE/provider 委托签名，不自行解析证书结构 — 验收：签名由 HSM 完成
@@ -60,3 +58,7 @@
 - K2-08 CK_RV 全检查 + 错误路径 C_CloseSession/C_DestroyObject/C_Finalize — 证据：产物 src/key_manager.c
 - K2-09 子 CA 密钥轮转基本流程 — 证据：产物 src/key_rotation.c
 - K2-10 PIN 获取配置（环境变量/受控文件/外部代理，禁止硬编码） — 证据：产物 src/pin_provider.c
+
+### 阶段 3：CA 签发、CRL 与策略校验
+- C3-01 PKCS#10 CSR 解析 — 证据：产物 src/csr_parser.c
+- C3-02 Subject/SAN/KeyUsage/BasicConstraints 策略校验 — 证据：产物 src/cert_policy.c

@@ -25,8 +25,8 @@
 | K2-08 | CK_RV 与资源清理 | 2 | done | 产物 src/key_manager.c |
 | K2-09 | 子 CA 密钥轮转 | 2 | done | 产物 src/key_rotation.c |
 | K2-10 | PIN 获取配置 | 2 | done | 产物 src/pin_provider.c |
-| C3-01 | CSR 解析 | 3 | todo | — |
-| C3-02 | 证书策略校验 | 3 | todo | — |
+| C3-01 | CSR 解析 | 3 | done | 产物 src/csr_parser.c |
+| C3-02 | 证书策略校验 | 3 | done | 产物 src/cert_policy.c |
 | C3-03 | 终端证书签发 | 3 | todo | — |
 | C3-04 | 子 CA 证书签发 | 3 | todo | — |
 | C3-05 | OpenSSL 委托签名 | 3 | todo | — |
