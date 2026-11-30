@@ -34,6 +34,7 @@ run_c_suite() {
     echo "== 编译 C 测试 $f =="
     $CC_BIN $CFLAGS -I"$ROOT/src" "$f" "$ROOT/src/pkcs11_adapter.c" "$ROOT/src/session_pool.c" \
       "$ROOT/src/key_manager.c" "$ROOT/src/crypto_ops.c" "$ROOT/src/mem_guard.c" \
+      "$ROOT/src/key_rotation.c" "$ROOT/src/pin_provider.c" \
       "$ROOT/tests/stub/pkcs11.c" $LIBS -o "$bin"
     echo "== 运行 C 测试 $bin =="
     "$bin"

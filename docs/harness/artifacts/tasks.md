@@ -6,10 +6,6 @@
 
 ## todo（未实现）
 
-### 阶段 2：PKCS#11 适配层与密钥管理闭环
-- K2-09 子 CA 密钥轮转基本流程 — 验收：旧密钥停用、新密钥生效
-- K2-10 PIN 获取配置（环境变量/受控文件/外部代理，禁止硬编码） — 验收：源码无 PIN 字面量
-
 ### 阶段 3：CA 签发、CRL 与策略校验
 - C3-01 PKCS#10 CSR 解析 — 验收：解析样例 CSR
 - C3-02 Subject/SAN/KeyUsage/BasicConstraints 策略校验 — 验收：违规 CSR 被拒绝
@@ -62,3 +58,5 @@
 - K2-06 私钥不可导出验证（属性校验 + 导出尝试被拒绝） — 证据：产物 src/key_manager.c
 - K2-07 密钥内存 mlock + 用后零化，防越界/UAF/长度错误 — 证据：产物 src/mem_guard.c
 - K2-08 CK_RV 全检查 + 错误路径 C_CloseSession/C_DestroyObject/C_Finalize — 证据：产物 src/key_manager.c
+- K2-09 子 CA 密钥轮转基本流程 — 证据：产物 src/key_rotation.c
+- K2-10 PIN 获取配置（环境变量/受控文件/外部代理，禁止硬编码） — 证据：产物 src/pin_provider.c

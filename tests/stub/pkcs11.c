@@ -20,6 +20,9 @@
 #define STUB_MAX_OUTPUT 256u
 #define STUB_ATTR_RV_COUNT 16u
 #define STUB_LOG_CAP 4096u
+#define STUB_RV_AT_COUNT 8u
+#define STUB_MAX_BINDINGS 8u
+#define STUB_SETATTR_LOG_CAP 2048u
 
 typedef struct StubObject
 {
@@ -88,6 +91,70 @@ static size_t s_find_label_len = 0u;
 static CK_OBJECT_CLASS s_find_class = 0UL;
 
 static char s_log[STUB_LOG_CAP];
+static char s_setattr_log[STUB_SETATTR_LOG_CAP];
+
+/* 按调用点注入：fn 的第 nth 次调用返回 rv */
+typedef struct StubRvAt
+{
+    const char* fn;
+    int nth;
+    CK_RV rv;
+} StubRvAt;
+static StubRvAt s_rv_at[STUB_RV_AT_COUNT];
+
+/* 模拟 SignInit 的会话-私钥绑定 */
+typedef struct StubSignBinding
+{
+    int used;
+    CK_SESSION_HANDLE session;
+    CK_OBJECT_HANDLE key;
+} StubSignBinding;
+static StubSignBinding s_bindings[STUB_MAX_BINDINGS];
+static size_t s_sign_reject_count = 0u;
+
+/* 调用方须持有 s_lock */
+static CK_RV stub_effective_rv(const char* fn, int call_no, CK_RV global_rv)
+{
+    for (size_t i = 0u; i < STUB_RV_AT_COUNT; ++i)
+    {
+        if (s_rv_at[i].fn != NULL && s_rv_at[i].nth == call_no && strcmp(s_rv_at[i].fn, fn) == 0)
+        {
+            return s_rv_at[i].rv;
+        }
+    }
+    return global_rv;
+}
+
+/* 调用方须持有 s_lock */
+static StubSignBinding* stub_find_binding(CK_SESSION_HANDLE session)
+{
+    for (size_t i = 0u; i < STUB_MAX_BINDINGS; ++i)
+    {
+        if (s_bindings[i].used && s_bindings[i].session == session)
+        {
+            return &s_bindings[i];
+        }
+    }
+    return NULL;
+}
+
+/* 调用方须持有 s_lock */
+static void stub_log_setattr(CK_OBJECT_HANDLE object, CK_ATTRIBUTE_TYPE type, CK_BBOOL value)
+{
+    char buf[96];
+    size_t used = strlen(s_setattr_log);
+    (void)snprintf(buf, sizeof(buf), "h=%lu,t=%lu,v=%u", object, type, (unsigned int)value);
+    size_t len = strlen(buf);
+    if (used + len + 2u < sizeof(s_setattr_log))
+    {
+        if (used > 0u)
+        {
+            s_setattr_log[used++] = ';';
+        }
+        memcpy(s_setattr_log + used, buf, len);
+        s_setattr_log[used + len] = '\0';
+    }
+}
 
 /* 调用方须持有 s_lock */
 static void stub_log_call(const char* name)
@@ -267,6 +334,10 @@ void kms_stub_reset(void)
     s_find_label_len = 0u;
     s_find_class = 0UL;
     s_log[0] = '\0';
+    s_setattr_log[0] = '\0';
+    memset(s_rv_at, 0, sizeof(s_rv_at));
+    memset(s_bindings, 0, sizeof(s_bindings));
+    s_sign_reject_count = 0u;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -279,6 +350,109 @@ void kms_stub_inject(CK_RV initialize_rv, CK_RV login_rv, CK_RV open_rv, CK_RV c
     s_close_rv = close_rv;
     s_finalize_rv = finalize_rv;
     pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_set_rv_at(const char* fn_name, int nth, CK_RV rv)
+{
+    if (fn_name == NULL)
+    {
+        return;
+    }
+    pthread_mutex_lock(&s_lock);
+    if (nth <= 0)
+    {
+        for (size_t i = 0u; i < STUB_RV_AT_COUNT; ++i)
+        {
+            if (s_rv_at[i].fn != NULL && strcmp(s_rv_at[i].fn, fn_name) == 0)
+            {
+                memset(&s_rv_at[i], 0, sizeof(s_rv_at[i]));
+            }
+        }
+    }
+    else
+    {
+        size_t slot = STUB_RV_AT_COUNT;
+        for (size_t i = 0u; i < STUB_RV_AT_COUNT; ++i)
+        {
+            if (s_rv_at[i].fn != NULL && strcmp(s_rv_at[i].fn, fn_name) == 0)
+            {
+                slot = i;
+                break;
+            }
+            if (s_rv_at[i].fn == NULL && slot == STUB_RV_AT_COUNT)
+            {
+                slot = i;
+            }
+        }
+        if (slot < STUB_RV_AT_COUNT)
+        {
+            s_rv_at[slot].fn = fn_name;
+            s_rv_at[slot].nth = nth;
+            s_rv_at[slot].rv = rv;
+        }
+    }
+    pthread_mutex_unlock(&s_lock);
+}
+
+int kms_stub_object_disabled(CK_OBJECT_HANDLE handle)
+{
+    pthread_mutex_lock(&s_lock);
+    StubObject* obj = stub_find_object(handle);
+    int disabled = obj == NULL ? -1 : (obj->disabled == CK_TRUE ? 1 : 0);
+    pthread_mutex_unlock(&s_lock);
+    return disabled;
+}
+
+/* 调用方须持有 s_lock */
+static void stub_bind_locked(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE handle)
+{
+    StubSignBinding* binding = stub_find_binding(session);
+    if (binding == NULL)
+    {
+        for (size_t i = 0u; i < STUB_MAX_BINDINGS; ++i)
+        {
+            if (!s_bindings[i].used)
+            {
+                binding = &s_bindings[i];
+                break;
+            }
+        }
+    }
+    if (binding != NULL)
+    {
+        binding->used = 1;
+        binding->session = session;
+        binding->key = handle;
+    }
+}
+
+void kms_stub_bind_sign_key(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE handle)
+{
+    pthread_mutex_lock(&s_lock);
+    stub_bind_locked(session, handle);
+    pthread_mutex_unlock(&s_lock);
+}
+
+size_t kms_stub_sign_reject_count(void)
+{
+    pthread_mutex_lock(&s_lock);
+    size_t count = s_sign_reject_count;
+    pthread_mutex_unlock(&s_lock);
+    return count;
+}
+
+size_t kms_stub_setattr_log(char* out, size_t cap)
+{
+    pthread_mutex_lock(&s_lock);
+    size_t len = strlen(s_setattr_log);
+    if (cap > 0u)
+    {
+        size_t copied = len < cap - 1u ? len : cap - 1u;
+        memcpy(out, s_setattr_log, copied);
+        out[copied] = '\0';
+    }
+    pthread_mutex_unlock(&s_lock);
+    return len;
 }
 
 void kms_stub_set_open_delay_ms(long delay_ms)
@@ -480,7 +654,7 @@ CK_RV C_GenerateKeyPair(CK_SESSION_HANDLE session, CK_MECHANISM_PTR p_mechanism,
     pthread_mutex_lock(&s_lock);
     stub_log_call("C_GenerateKeyPair");
     s_generate_calls++;
-    CK_RV rv = s_generate_rv;
+    CK_RV rv = stub_effective_rv("C_GenerateKeyPair", (int)s_generate_calls, s_generate_rv);
     if (rv != CKR_OK || p_public_key == NULL || p_private_key == NULL || p_mechanism == NULL)
     {
         pthread_mutex_unlock(&s_lock);
@@ -510,6 +684,8 @@ CK_RV C_GenerateKeyPair(CK_SESSION_HANDLE session, CK_MECHANISM_PTR p_mechanism,
     {
         *p_public_key = public_obj->handle;
         *p_private_key = private_obj->handle;
+        /* 模拟 HSM 会话在生成后绑定新私钥（等价 C_SignInit） */
+        stub_bind_locked(session, private_obj->handle);
     }
     pthread_mutex_unlock(&s_lock);
     return rv;
@@ -522,7 +698,7 @@ CK_RV C_GetAttributeValue(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object, CK
     pthread_mutex_lock(&s_lock);
     stub_log_call("C_GetAttributeValue");
     s_getattr_calls++;
-    CK_RV rv = s_getattr_rv;
+    CK_RV rv = stub_effective_rv("C_GetAttributeValue", (int)s_getattr_calls, s_getattr_rv);
     if (rv != CKR_OK || p_template == NULL)
     {
         pthread_mutex_unlock(&s_lock);
@@ -603,7 +779,7 @@ CK_RV C_SetAttributeValue(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object, CK
     pthread_mutex_lock(&s_lock);
     stub_log_call("C_SetAttributeValue");
     s_setattr_calls++;
-    CK_RV rv = s_setattr_rv;
+    CK_RV rv = stub_effective_rv("C_SetAttributeValue", (int)s_setattr_calls, s_setattr_rv);
     if (rv != CKR_OK || p_template == NULL)
     {
         pthread_mutex_unlock(&s_lock);
@@ -623,6 +799,7 @@ CK_RV C_SetAttributeValue(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object, CK
             break;
         }
         obj->disabled = *(const CK_BBOOL*)p_template[i].pValue;
+        stub_log_setattr(object, p_template[i].type, obj->disabled);
     }
     pthread_mutex_unlock(&s_lock);
     return rv;
@@ -634,7 +811,7 @@ CK_RV C_DestroyObject(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object)
     pthread_mutex_lock(&s_lock);
     stub_log_call("C_DestroyObject");
     s_destroy_calls++;
-    CK_RV rv = s_destroy_rv;
+    CK_RV rv = stub_effective_rv("C_DestroyObject", (int)s_destroy_calls, s_destroy_rv);
     if (rv != CKR_OK)
     {
         pthread_mutex_unlock(&s_lock);
@@ -656,13 +833,24 @@ CK_RV C_DestroyObject(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object)
 CK_RV C_Sign(CK_SESSION_HANDLE session, CK_BYTE_PTR p_data, CK_ULONG data_len, CK_BYTE_PTR p_signature,
              CK_ULONG_PTR p_signature_len)
 {
-    (void)session;
     (void)p_data;
     (void)data_len;
     pthread_mutex_lock(&s_lock);
     stub_log_call("C_Sign");
     s_sign_calls++;
-    CK_RV rv = s_sign_rv;
+    CK_RV rv = stub_effective_rv("C_Sign", (int)s_sign_calls, s_sign_rv);
+    /* 模拟 SignInit 绑定：绑定句柄被禁用或已销毁时拒绝签名 */
+    StubSignBinding* binding = stub_find_binding(session);
+    if (rv == CKR_OK && binding != NULL)
+    {
+        StubObject* key_obj = stub_find_object(binding->key);
+        if (key_obj == NULL || key_obj->object_class != CKO_PRIVATE_KEY || key_obj->disabled == CK_TRUE)
+        {
+            rv = CKR_KEY_HANDLE_INVALID;
+            s_sign_reject_count++;
+            stub_log_call("C_Sign(rejected)");
+        }
+    }
     if (rv == CKR_OK && p_signature_len != NULL)
     {
         CK_ULONG need = (CK_ULONG)s_sign_len;

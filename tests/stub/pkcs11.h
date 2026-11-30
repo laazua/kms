@@ -127,6 +127,16 @@ CK_RV C_FindObjectsFinal(CK_SESSION_HANDLE session);
 
 /* 测试注入与记录接口（非标准 API） */
 void kms_stub_reset(void);
+/* 仅测试用：在第 nth 次调用 fn_name 时返回 rv（nth 从 1 计，<=0 清除该函数的注入） */
+void kms_stub_set_rv_at(const char* fn_name, int nth, CK_RV rv);
+/* 仅测试用：查询对象 CKA_DISABLED（1=禁用，0=启用，-1=对象不存在） */
+int kms_stub_object_disabled(CK_OBJECT_HANDLE handle);
+/* 仅测试用：模拟 SignInit 把会话与私钥句柄绑定，C_Sign 据此拒绝已禁用/失效句柄 */
+void kms_stub_bind_sign_key(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE handle);
+/* 仅测试用：返回 C_Sign 因绑定密钥禁用/失效而拒绝的次数 */
+size_t kms_stub_sign_reject_count(void);
+/* 仅测试用：导出 C_SetAttributeValue 的参数记录（格式 h=<句柄>,t=<属性>,v=<值>） */
+size_t kms_stub_setattr_log(char* out, size_t cap);
 void kms_stub_inject(CK_RV initialize_rv, CK_RV login_rv, CK_RV open_rv, CK_RV close_rv, CK_RV finalize_rv);
 void kms_stub_set_open_delay_ms(long delay_ms);
 int kms_stub_call_count(const char* fn_name);

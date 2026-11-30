@@ -23,8 +23,8 @@
 | K2-06 | 私钥不可导出验证 | 2 | done | 产物 src/key_manager.c |
 | K2-07 | 内存锁定与零化 | 2 | done | 产物 src/mem_guard.c |
 | K2-08 | CK_RV 与资源清理 | 2 | done | 产物 src/key_manager.c |
-| K2-09 | 子 CA 密钥轮转 | 2 | todo | — |
-| K2-10 | PIN 获取配置 | 2 | todo | — |
+| K2-09 | 子 CA 密钥轮转 | 2 | done | 产物 src/key_rotation.c |
+| K2-10 | PIN 获取配置 | 2 | done | 产物 src/pin_provider.c |
 | C3-01 | CSR 解析 | 3 | todo | — |
 | C3-02 | 证书策略校验 | 3 | todo | — |
 | C3-03 | 终端证书签发 | 3 | todo | — |
