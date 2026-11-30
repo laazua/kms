@@ -36,6 +36,7 @@ run_c_suite() {
       "$ROOT/src/key_manager.c" "$ROOT/src/crypto_ops.c" "$ROOT/src/mem_guard.c" \
       "$ROOT/src/key_rotation.c" "$ROOT/src/pin_provider.c" \
       "$ROOT/src/csr_parser.c" "$ROOT/src/cert_policy.c" \
+      "$ROOT/src/openssl_p11_signer.c" "$ROOT/src/cert_issuer.c" \
       "$ROOT/tests/stub/pkcs11.c" $LIBS -o "$bin"
     echo "== 运行 C 测试 $bin =="
     "$bin"

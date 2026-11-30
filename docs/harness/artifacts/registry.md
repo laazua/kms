@@ -27,9 +27,9 @@
 | K2-10 | PIN 获取配置 | 2 | done | 产物 src/pin_provider.c |
 | C3-01 | CSR 解析 | 3 | done | 产物 src/csr_parser.c |
 | C3-02 | 证书策略校验 | 3 | done | 产物 src/cert_policy.c |
-| C3-03 | 终端证书签发 | 3 | todo | — |
-| C3-04 | 子 CA 证书签发 | 3 | todo | — |
-| C3-05 | OpenSSL 委托签名 | 3 | todo | — |
+| C3-03 | 终端证书签发 | 3 | done | 产物 src/cert_issuer.c |
+| C3-04 | 子 CA 证书签发 | 3 | done | 产物 src/cert_issuer.c |
+| C3-05 | OpenSSL 委托签名 | 3 | done | 产物 src/openssl_p11_signer.c |
 | C3-06 | CRL 生成与签名 | 3 | todo | — |
 | C3-07 | OCSP 接口预留 | 3 | todo | — |
 | C3-08 | 证书链验证 | 3 | todo | — |

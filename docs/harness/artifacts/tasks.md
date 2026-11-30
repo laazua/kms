@@ -7,9 +7,6 @@
 ## todo（未实现）
 
 ### 阶段 3：CA 签发、CRL 与策略校验
-- C3-03 用 HSM 子 CA 私钥签发终端证书 — 验收：证书可验签
-- C3-04 签发子 CA 证书：CA:TRUE/FALSE、KeyUsage、CRLDistributionPoints — 验收：扩展字段正确
-- C3-05 OpenSSL ENGINE/provider 委托签名，不自行解析证书结构 — 验收：签名由 HSM 完成
 - C3-06 CRL 生成 + HSM 保护密钥签名 — 验收：CRL 验签通过
 - C3-07 OCSP 响应签名接口预留 — 验收：接口签名定义存在
 - C3-08 证书链验证 — 验收：根→子→终端链可验证
@@ -62,3 +59,6 @@
 ### 阶段 3：CA 签发、CRL 与策略校验
 - C3-01 PKCS#10 CSR 解析 — 证据：产物 src/csr_parser.c
 - C3-02 Subject/SAN/KeyUsage/BasicConstraints 策略校验 — 证据：产物 src/cert_policy.c
+- C3-03 用 HSM 子 CA 私钥签发终端证书 — 证据：产物 src/cert_issuer.c
+- C3-04 签发子 CA 证书：CA:TRUE/FALSE、KeyUsage、CRLDistributionPoints — 证据：产物 src/cert_issuer.c
+- C3-05 OpenSSL ENGINE/provider 委托签名，不自行解析证书结构 — 证据：产物 src/openssl_p11_signer.c

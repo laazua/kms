@@ -11,6 +11,8 @@
 #ifndef KMS_TEST_STUB_PKCS11_H_
 #define KMS_TEST_STUB_PKCS11_H_
 
+#include <openssl/evp.h>
+
 #include <stddef.h>
 
 typedef unsigned long CK_RV;
@@ -133,6 +135,12 @@ void kms_stub_set_rv_at(const char* fn_name, int nth, CK_RV rv);
 int kms_stub_object_disabled(CK_OBJECT_HANDLE handle);
 /* 仅测试用：模拟 SignInit 把会话与私钥句柄绑定，C_Sign 据此拒绝已禁用/失效句柄 */
 void kms_stub_bind_sign_key(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE handle);
+/* 仅测试用：读回对象 CKA_SENSITIVE / CKA_EXTRACTABLE 属性（1/0，读取失败 -1） */
+int kms_stub_get_attribute(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE handle, CK_ATTRIBUTE_TYPE type);
+/* 仅测试用：返回 stub 内固定测试 RSA 公钥（仅公开材料，不返回任何私钥字节） */
+EVP_PKEY* kms_stub_get_test_pubkey(void);
+/* 仅测试用：启用 stub 内固定测试私钥的真实签名，使 C_Sign 输出可被对应公钥验签 */
+void kms_stub_enable_real_sign(int enable);
 /* 仅测试用：返回 C_Sign 因绑定密钥禁用/失效而拒绝的次数 */
 size_t kms_stub_sign_reject_count(void);
 /* 仅测试用：导出 C_SetAttributeValue 的参数记录（格式 h=<句柄>,t=<属性>,v=<值>） */

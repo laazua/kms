@@ -11,8 +11,13 @@
 
 #include "pkcs11.h"
 
+#include <openssl/evp.h>
+#include <openssl/rsa.h>
+#include <openssl/x509.h>
+
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -111,6 +116,13 @@ typedef struct StubSignBinding
 } StubSignBinding;
 static StubSignBinding s_bindings[STUB_MAX_BINDINGS];
 static size_t s_sign_reject_count = 0u;
+
+/* 仅测试用：固定 RSA 测试私钥只存在于 stub 内，模拟 HSM 内私钥；公钥可公开读回。 */
+static EVP_PKEY* s_test_privkey = NULL;
+static EVP_PKEY* s_test_pubkey = NULL;
+static int s_test_key_atexit = 0;
+static int s_real_sign = 0;
+static int s_sign_output_explicit = 0;
 
 /* 调用方须持有 s_lock */
 static CK_RV stub_effective_rv(const char* fn, int call_no, CK_RV global_rv)
@@ -280,6 +292,79 @@ static void stub_delay(long delay_ms)
     (void)nanosleep(&ts, NULL);
 }
 
+/* 仅测试用：进程退出时释放固定测试密钥，避免 ASan/UBSan 报告泄漏。 */
+static void stub_free_test_key(void)
+{
+    EVP_PKEY_free(s_test_privkey);
+    EVP_PKEY_free(s_test_pubkey);
+    s_test_privkey = NULL;
+    s_test_pubkey = NULL;
+}
+
+/* 调用方须持有 s_lock；生成一次固定测试密钥并导出仅含公钥的副本。 */
+static EVP_PKEY* stub_ensure_test_key(void)
+{
+    if (s_test_privkey != NULL)
+    {
+        return s_test_privkey;
+    }
+    s_test_privkey = EVP_RSA_gen(2048); /* 仅测试用固定测试密钥，不硬编码私钥字节 */
+    if (s_test_privkey == NULL)
+    {
+        return NULL;
+    }
+    unsigned char* der = NULL;
+    int len = i2d_PUBKEY(s_test_privkey, &der);
+    if (len > 0 && der != NULL)
+    {
+        const unsigned char* cursor = der;
+        s_test_pubkey = d2i_PUBKEY(NULL, &cursor, (long)len);
+    }
+    OPENSSL_free(der);
+    if (s_test_pubkey == NULL)
+    {
+        EVP_PKEY_free(s_test_privkey);
+        s_test_privkey = NULL;
+        return NULL;
+    }
+    if (s_test_key_atexit == 0)
+    {
+        (void)atexit(stub_free_test_key);
+        s_test_key_atexit = 1;
+    }
+    return s_test_privkey;
+}
+
+int kms_stub_get_attribute(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE handle, CK_ATTRIBUTE_TYPE type)
+{
+    (void)session;
+    pthread_mutex_lock(&s_lock);
+    StubObject* obj = stub_find_object(handle);
+    int value = -1;
+    if (obj != NULL && (type == CKA_SENSITIVE || type == CKA_EXTRACTABLE))
+    {
+        value = (type == CKA_SENSITIVE ? obj->sensitive : obj->extractable) == CK_TRUE ? 1 : 0;
+    }
+    pthread_mutex_unlock(&s_lock);
+    return value;
+}
+
+EVP_PKEY* kms_stub_get_test_pubkey(void)
+{
+    pthread_mutex_lock(&s_lock);
+    (void)stub_ensure_test_key();
+    EVP_PKEY* key = s_test_pubkey;
+    pthread_mutex_unlock(&s_lock);
+    return key;
+}
+
+void kms_stub_enable_real_sign(int enable)
+{
+    pthread_mutex_lock(&s_lock);
+    s_real_sign = enable != 0;
+    pthread_mutex_unlock(&s_lock);
+}
+
 void kms_stub_reset(void)
 {
     pthread_mutex_lock(&s_lock);
@@ -338,6 +423,9 @@ void kms_stub_reset(void)
     memset(s_rv_at, 0, sizeof(s_rv_at));
     memset(s_bindings, 0, sizeof(s_bindings));
     s_sign_reject_count = 0u;
+    stub_free_test_key();
+    s_real_sign = 0;
+    s_sign_output_explicit = 0;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -528,6 +616,7 @@ void kms_stub_set_sign_output(const unsigned char* bytes, size_t len)
     pthread_mutex_lock(&s_lock);
     memcpy(s_sign_bytes, bytes, len);
     s_sign_len = len;
+    s_sign_output_explicit = 1;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -833,8 +922,6 @@ CK_RV C_DestroyObject(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object)
 CK_RV C_Sign(CK_SESSION_HANDLE session, CK_BYTE_PTR p_data, CK_ULONG data_len, CK_BYTE_PTR p_signature,
              CK_ULONG_PTR p_signature_len)
 {
-    (void)p_data;
-    (void)data_len;
     pthread_mutex_lock(&s_lock);
     stub_log_call("C_Sign");
     s_sign_calls++;
@@ -851,7 +938,45 @@ CK_RV C_Sign(CK_SESSION_HANDLE session, CK_BYTE_PTR p_data, CK_ULONG data_len, C
             stub_log_call("C_Sign(rejected)");
         }
     }
-    if (rv == CKR_OK && p_signature_len != NULL)
+    if (rv == CKR_OK && s_real_sign && s_sign_output_explicit == 0)
+    {
+        /* 仅测试用：stub 内固定测试私钥对 DigestInfo 做真实 RSA 签名，使验签可测 */
+        EVP_PKEY* key = stub_ensure_test_key();
+        if (key == NULL || p_signature_len == NULL)
+        {
+            rv = CKR_GENERAL_ERROR;
+        }
+        else
+        {
+            CK_ULONG need = (CK_ULONG)EVP_PKEY_get_size(key);
+            if (p_signature == NULL)
+            {
+                *p_signature_len = need;
+            }
+            else if (*p_signature_len < need)
+            {
+                rv = CKR_BUFFER_TOO_SMALL;
+                *p_signature_len = need;
+            }
+            else
+            {
+                EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new(key, NULL);
+                size_t sig_len = (size_t)*p_signature_len;
+                if (ctx == NULL || EVP_PKEY_sign_init(ctx) <= 0 ||
+                    EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_PADDING) <= 0 ||
+                    EVP_PKEY_sign(ctx, p_signature, &sig_len, p_data, (size_t)data_len) <= 0)
+                {
+                    rv = CKR_GENERAL_ERROR;
+                }
+                else
+                {
+                    *p_signature_len = (CK_ULONG)sig_len;
+                }
+                EVP_PKEY_CTX_free(ctx);
+            }
+        }
+    }
+    else if (rv == CKR_OK && p_signature_len != NULL)
     {
         CK_ULONG need = (CK_ULONG)s_sign_len;
         if (p_signature == NULL)
