@@ -38,5 +38,5 @@
 - PASS
 - 修复建议：无
 - 轮次：1/3
-- Git 提交：commit <提交后回填短hash> / feat(K2-09,K2-10): S2.3 轮转与 PIN 配置逐项验收 PASS
+- Git 提交：commit 464223c / feat(K2-09,K2-10): S2.3 轮转与 PIN 配置逐项验收 PASS
 - 说明：8 条验收项全部 PASS；安全硬指标（私钥不出 HSM、CKA 属性、CK_RV 全检查与错误清理、内存锁定与零化、PIN 不硬编码、审计脱敏）全部满足；clang-tidy error 0、ASan/UBSan 报错 0、覆盖率 89.80% ≥ 80%、性能 0.008710 ms/次 < 1 ms。真机厂商库链接、真机轮转/属性读回/PIN 注入与真机逐调用点 CK_RV 核对按契约列为环境验证项，本机不作 PASS/FAIL 条件。
