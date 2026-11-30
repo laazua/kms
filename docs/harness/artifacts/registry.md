@@ -1,0 +1,49 @@
+# 功能点状态注册表（唯一事实来源）
+
+> 所有功能点的状态注册源。tasks.md 是按状态分组的人类视图；两者的 ID / 功能点 / 阶段 / 状态 / 证据必须一致。
+> 状态流转：todo → doing → done；done 必须附实体化证据（文件真实存在 / 命令可重放 / 人工确认），FAIL 留在 doing。
+> 校验：`sh docs/harness/checks/registry-check.sh`
+
+| ID | 功能点 | 阶段 | 状态 | 证据 |
+|---|---|---|---|---|
+| H0-01 | AGENTS.md 唯一入口与项目地图 | 0 | done | 文件 AGENTS.md |
+| H0-02 | 三角色与 sprint 闭环 | 0 | done | 文件 docs/harness/roles/ |
+| H0-03 | 产物模板与三态看板 | 0 | done | 文件 docs/harness/artifacts/ |
+| H0-04 | 三层 TDD 测试与结构自检 | 0 | done | 命令 make test — 退出码 0 |
+| H0-05 | 人工确认门禁 | 0 | done | 人工确认 2026-11-30 用户确认进入阶段 1 |
+| A1-01 | 系统架构与信任边界 | 1 | done | 产物 docs/design/architecture.md |
+| A1-02 | 根/子 CA 生命周期与 CSR 传递 | 1 | done | 产物 docs/design/ca-flow.md |
+| A1-03 | 远程接口选型 | 1 | done | 产物 docs/design/remote-interface.md |
+| A1-04 | 威胁模型与缓解清单 | 1 | done | 产物 docs/design/threat-model.md |
+| K2-01 | PKCS#11 库接入与适配层 | 2 | done | 产物 src/pkcs11_adapter.c |
+| K2-02 | 会话池与耗尽处理 | 2 | done | 产物 src/session_pool.c |
+| K2-03 | HSM 内密钥生成与 CKA 属性 | 2 | done | 产物 src/key_manager.c |
+| K2-04 | 密钥检索/禁用/销毁 | 2 | done | 产物 src/key_manager.c |
+| K2-05 | 签名解密经 PKCS#11 | 2 | done | 产物 src/crypto_ops.c |
+| K2-06 | 私钥不可导出验证 | 2 | done | 产物 src/key_manager.c |
+| K2-07 | 内存锁定与零化 | 2 | done | 产物 src/mem_guard.c |
+| K2-08 | CK_RV 与资源清理 | 2 | done | 产物 src/key_manager.c |
+| K2-09 | 子 CA 密钥轮转 | 2 | todo | — |
+| K2-10 | PIN 获取配置 | 2 | todo | — |
+| C3-01 | CSR 解析 | 3 | todo | — |
+| C3-02 | 证书策略校验 | 3 | todo | — |
+| C3-03 | 终端证书签发 | 3 | todo | — |
+| C3-04 | 子 CA 证书签发 | 3 | todo | — |
+| C3-05 | OpenSSL 委托签名 | 3 | todo | — |
+| C3-06 | CRL 生成与签名 | 3 | todo | — |
+| C3-07 | OCSP 接口预留 | 3 | todo | — |
+| C3-08 | 证书链验证 | 3 | todo | — |
+| R4-01 | 签名接口请求/响应 | 4 | todo | — |
+| R4-02 | mTLS 与访问控制 | 4 | todo | — |
+| R4-03 | IP 白名单与网络区 | 4 | todo | — |
+| R4-04 | 多实例与故障转移 | 4 | todo | — |
+| R4-05 | 运维接口与审计 | 4 | todo | — |
+| R4-06 | 配置项集中管理 | 4 | todo | — |
+| T5-01 | SoftHSM 与真实 HSM 差异 | 5 | todo | — |
+| T5-02 | 单元测试 | 5 | todo | — |
+| T5-03 | 集成测试 | 5 | todo | — |
+| T5-04 | 回归测试 | 5 | todo | — |
+| T5-05 | 验收脚本 | 5 | todo | — |
+| T5-06 | 安全审计清单 | 5 | todo | — |
+| T5-07 | 部署与运维文档 | 5 | todo | — |
+| T5-08 | 构建脚本 | 5 | todo | — |

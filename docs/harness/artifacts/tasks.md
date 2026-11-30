@@ -1,0 +1,64 @@
+# 功能点看板（registry.md 的人类视图）
+
+> 状态注册源是 `registry.md`；本文件按状态分组展示，两者 ID / 状态 / 证据必须一致。
+> 状态流转：todo → doing → done；done 需 evaluator 验收 PASS 且证据可实体校验（文件真实存在 / 命令可重放 / 人工确认）。
+> 阶段 1–5 对应 `docs/kms-init.md` 第六节；阶段 0 是 harness 自身。
+
+## todo（未实现）
+
+### 阶段 2：PKCS#11 适配层与密钥管理闭环
+- K2-09 子 CA 密钥轮转基本流程 — 验收：旧密钥停用、新密钥生效
+- K2-10 PIN 获取配置（环境变量/受控文件/外部代理，禁止硬编码） — 验收：源码无 PIN 字面量
+
+### 阶段 3：CA 签发、CRL 与策略校验
+- C3-01 PKCS#10 CSR 解析 — 验收：解析样例 CSR
+- C3-02 Subject/SAN/KeyUsage/BasicConstraints 策略校验 — 验收：违规 CSR 被拒绝
+- C3-03 用 HSM 子 CA 私钥签发终端证书 — 验收：证书可验签
+- C3-04 签发子 CA 证书：CA:TRUE/FALSE、KeyUsage、CRLDistributionPoints — 验收：扩展字段正确
+- C3-05 OpenSSL ENGINE/provider 委托签名，不自行解析证书结构 — 验收：签名由 HSM 完成
+- C3-06 CRL 生成 + HSM 保护密钥签名 — 验收：CRL 验签通过
+- C3-07 OCSP 响应签名接口预留 — 验收：接口签名定义存在
+- C3-08 证书链验证 — 验收：根→子→终端链可验证
+
+### 阶段 4：远程 mTLS 服务与客户端
+- R4-01 签名接口：请求含数据/摘要+密钥标识+模板参数，返回签名/证书，不含私钥 — 验收：请求/响应字段检查
+- R4-02 双向 TLS（mTLS）+ 基于证书访问控制，TLS 1.2+ — 验收：无客户端证书请求被拒绝
+- R4-03 访问源 IP/网段限制 + 独立网络区配置 — 验收：非白名单源被拒绝
+- R4-04 多实例/故障转移 + 客户端超时/重试/故障转移 — 验收：模拟实例失效可切换
+- R4-05 运维接口：健康检查、HSM 会话状态、密钥列表（元数据）、审计日志（无私钥/PIN） — 验收：日志脱敏检查
+- R4-06 配置项：HSM 库路径、令牌标签、密钥标签、证书策略文件、mTLS 证书路径 — 验收：配置样例可用
+
+### 阶段 5：测试、审计与部署
+- T5-01 SoftHSM 开发测试 + 真实 HSM 差异说明 + 厂商适配文档 — 验收：差异清单
+- T5-02 单元测试（函数/类写完立刻补测） — 验收：tests/unit/ 覆盖
+- T5-03 集成测试（模块/服务组装后接口协作） — 验收：tests/integration/ 覆盖
+- T5-04 回归测试（功能完成后/改动后确认旧功能） — 验收：tests/regression/ 覆盖
+- T5-05 验收脚本：不可导出/CSR+链/CRL/无证书拒绝/无泄漏/并发压测/零化 — 验收：全部通过
+- T5-06 安全审计清单 — 验收：清单文档
+- T5-07 部署文档与运维手册 — 验收：文档可按步骤执行
+- T5-08 Makefile/CMake：库路径、头文件路径、运行时依赖 — 验收：clean build 通过
+
+## doing（实现中）
+
+## done（已完成）
+- H0-01 AGENTS.md 唯一入口与项目地图 — 证据：文件 AGENTS.md
+- H0-02 三角色与 sprint 闭环 — 证据：文件 docs/harness/roles/
+- H0-03 产物模板与三态看板 — 证据：文件 docs/harness/artifacts/
+- H0-04 三层 TDD 测试与结构自检 — 证据：命令 make test — 退出码 0
+- H0-05 人工确认门禁 — 证据：人工确认 2026-11-30 用户确认进入阶段 1
+
+### 阶段 1：架构设计与威胁模型
+- A1-01 系统架构与信任边界（HSM / 应用 / 网络 / CA） — 证据：产物 docs/design/architecture.md
+- A1-02 根 CA 离线保护 + 在线子 CA 生命周期 + CSR 信任传递流程 — 证据：产物 docs/design/ca-flow.md
+- A1-03 远程接口选型（REST 签名服务 / PKCS#11 网络代理） — 证据：产物 docs/design/remote-interface.md
+- A1-04 威胁模型与缓解清单（mTLS、访问控制、审计、私钥保护） — 证据：产物 docs/design/threat-model.md
+
+### 阶段 2：PKCS#11 适配层与密钥管理闭环
+- K2-01 厂商 PKCS#11 头文件/动态库接入 + 方言适配层（条件编译） — 证据：产物 src/pkcs11_adapter.c
+- K2-02 会话池：初始化/登录/获取/超时/会话耗尽可控错误 — 证据：产物 src/session_pool.c
+- K2-03 HSM 内生成 RSA/ECDSA 密钥对，CKA_SENSITIVE=true、CKA_EXTRACTABLE=false — 证据：产物 src/key_manager.c
+- K2-04 密钥检索/禁用/销毁，仅暴露元数据 — 证据：产物 src/key_manager.c
+- K2-05 签名与解密统一经 PKCS#11，应用只持句柄与公钥/证书 — 证据：产物 src/crypto_ops.c
+- K2-06 私钥不可导出验证（属性校验 + 导出尝试被拒绝） — 证据：产物 src/key_manager.c
+- K2-07 密钥内存 mlock + 用后零化，防越界/UAF/长度错误 — 证据：产物 src/mem_guard.c
+- K2-08 CK_RV 全检查 + 错误路径 C_CloseSession/C_DestroyObject/C_Finalize — 证据：产物 src/key_manager.c

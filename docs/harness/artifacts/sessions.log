@@ -1,0 +1,10 @@
+角色|会话ID|父会话|时间
+planner|ses_planner_0_2|ses_main_kms|2026-11-30
+generator|ses_generator_0_2|ses_main_kms|2026-11-30
+evaluator|ses_independent_0_2|ses_main_kms|2026-11-30
+generator|ses_generator_0_3|ses_main_kms|2026-11-30
+planner|ses_planner_1_0|ses_main_kms|2026-11-30
+generator|ses_generator_1_1|ses_main_kms|2026-11-30
+planner|ses_planner_2_0|ses_main_kms|2026-11-30
+generator|ses_generator_2_1|ses_main_kms|2026-11-30
+generator|ses_generator_2_2|ses_main_kms|2026-11-30

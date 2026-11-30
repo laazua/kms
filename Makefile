@@ -1,0 +1,63 @@
+# 项目操作唯一入口（AGENTS.md 规定：不要直接调用内部脚本）
+export KMS_HARNESS_TEST := 1
+export KMS_TEST_STUB
+
+CC ?= gcc
+
+CFLAGS_BASE := -std=c11 -Wall -Wextra -Werror -pthread
+ifeq ($(KMS_TEST_STUB),1)
+CFLAGS_BASE += -DKMS_TEST_STUB -I$(CURDIR)/tests/stub
+endif
+ifdef PKCS11_INC
+CFLAGS_BASE += -I$(PKCS11_INC)
+endif
+LDLIBS += -pthread
+ifdef PKCS11_LIB
+LDLIBS += $(PKCS11_LIB)
+endif
+
+SRC := $(wildcard src/*.c)
+OBJ := $(patsubst src/%.c,build/%.o,$(SRC))
+
+.PHONY: all build test unit integration regression check clean help
+
+all: check test
+
+build: $(OBJ)
+
+build/%.o: src/%.c
+	@mkdir -p build
+	$(CC) $(CFLAGS_BASE) -c $< -o $@
+
+test:
+	@sh tests/run.sh all
+
+unit:
+	@sh tests/run.sh unit
+
+integration:
+	@sh tests/run.sh integration
+
+regression:
+	@sh tests/run.sh regression
+
+check:
+	@sh docs/harness/checks/harness-check.sh
+	@sh docs/harness/checks/role-isolation-check.sh
+	@sh docs/harness/checks/task-status.sh
+	@sh docs/harness/checks/registry-check.sh
+	@sh docs/harness/checks/evaluation-check.sh
+
+clean:
+	@rm -rf build
+
+help:
+	@printf '%s\n' \
+	  'make all          结构自检 + 全部测试' \
+	  'make check        harness 自检（结构/角色/功能点/证据/轮次）' \
+	  'make test         全部测试（unit + integration + regression，C 测试需 KMS_TEST_STUB=1）' \
+	  'make unit         单元测试' \
+	  'make integration  集成测试' \
+	  'make regression   回归测试' \
+	  'make build        构建 src/ 源码（stub: KMS_TEST_STUB=1；生产: PKCS11_INC + PKCS11_LIB）' \
+	  'make clean        清理构建产物'

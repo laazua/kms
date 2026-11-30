@@ -1,0 +1,922 @@
+/*
+ * tests/stub/pkcs11.c — 仅测试用、非生产适配（实现）
+ *
+ * 提供可控 CK_RV 注入、敏感属性拒绝注入、预置密码学输出、调用序列记录、
+ * 对象句柄/未销毁对象计数，供 C 单元测试断言 CK_RV 逐条检查与错误路径清理。
+ * 生产构建不得链接本文件。
+ */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "pkcs11.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#define STUB_MAX_OBJECTS 32u
+#define STUB_MAX_OUTPUT 256u
+#define STUB_ATTR_RV_COUNT 16u
+#define STUB_LOG_CAP 4096u
+
+typedef struct StubObject
+{
+    int used;
+    CK_OBJECT_HANDLE handle;
+    CK_OBJECT_CLASS object_class;
+    CK_KEY_TYPE key_type;
+    unsigned char label[CKA_STUB_LABEL_MAX];
+    size_t label_len;
+    CK_BBOOL sensitive;
+    CK_BBOOL extractable;
+    CK_BBOOL disabled;
+} StubObject;
+
+static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static CK_RV s_init_rv = CKR_OK;
+static CK_RV s_login_rv = CKR_OK;
+static CK_RV s_open_rv = CKR_OK;
+static CK_RV s_close_rv = CKR_OK;
+static CK_RV s_finalize_rv = CKR_OK;
+static CK_RV s_generate_rv = CKR_OK;
+static CK_RV s_getattr_rv = CKR_OK;
+static CK_RV s_setattr_rv = CKR_OK;
+static CK_RV s_destroy_rv = CKR_OK;
+static CK_RV s_sign_rv = CKR_OK;
+static CK_RV s_decrypt_rv = CKR_OK;
+static CK_RV s_find_init_rv = CKR_OK;
+static CK_RV s_find_rv = CKR_OK;
+static CK_RV s_find_final_rv = CKR_OK;
+static CK_RV s_attr_rv[STUB_ATTR_RV_COUNT];
+
+static long s_open_delay_ms = 0;
+static CK_KEY_TYPE s_forced_key_type = 0UL;
+static CK_OBJECT_HANDLE s_find_result = CK_INVALID_OBJECT_HANDLE;
+
+static size_t s_init_calls = 0u;
+static size_t s_login_calls = 0u;
+static size_t s_open_calls = 0u;
+static size_t s_close_calls = 0u;
+static size_t s_finalize_calls = 0u;
+static size_t s_generate_calls = 0u;
+static size_t s_getattr_calls = 0u;
+static size_t s_setattr_calls = 0u;
+static size_t s_destroy_calls = 0u;
+static size_t s_sign_calls = 0u;
+static size_t s_decrypt_calls = 0u;
+static size_t s_find_init_calls = 0u;
+static size_t s_find_calls = 0u;
+static size_t s_find_final_calls = 0u;
+static size_t s_open_handles = 0u;
+static CK_SESSION_HANDLE s_next_handle = 0;
+
+static StubObject s_objects[STUB_MAX_OBJECTS];
+static CK_OBJECT_HANDLE s_next_object = CK_INVALID_OBJECT_HANDLE;
+
+static unsigned char s_sign_bytes[STUB_MAX_OUTPUT];
+static size_t s_sign_len = 0u;
+static unsigned char s_decrypt_bytes[STUB_MAX_OUTPUT];
+static size_t s_decrypt_len = 0u;
+static unsigned char s_public_bytes[STUB_MAX_OUTPUT];
+static size_t s_public_len = 0u;
+
+static unsigned char s_find_label[CKA_STUB_LABEL_MAX];
+static size_t s_find_label_len = 0u;
+static CK_OBJECT_CLASS s_find_class = 0UL;
+
+static char s_log[STUB_LOG_CAP];
+
+/* 调用方须持有 s_lock */
+static void stub_log_call(const char* name)
+{
+    size_t used = strlen(s_log);
+    size_t len = strlen(name);
+    if (used + len + 2u < sizeof(s_log))
+    {
+        if (used > 0u)
+        {
+            s_log[used++] = ',';
+        }
+        memcpy(s_log + used, name, len);
+        s_log[used + len] = '\0';
+    }
+}
+
+/* 调用方须持有 s_lock */
+static StubObject* stub_find_object(CK_OBJECT_HANDLE handle)
+{
+    for (size_t i = 0u; i < STUB_MAX_OBJECTS; ++i)
+    {
+        if (s_objects[i].used && s_objects[i].handle == handle)
+        {
+            return &s_objects[i];
+        }
+    }
+    return NULL;
+}
+
+/* 调用方须持有 s_lock */
+static const CK_ATTRIBUTE* stub_find_attr(const CK_ATTRIBUTE* tmpl, CK_ULONG count, CK_ATTRIBUTE_TYPE type)
+{
+    if (tmpl == NULL)
+    {
+        return NULL;
+    }
+    for (CK_ULONG i = 0u; i < count; ++i)
+    {
+        if (tmpl[i].type == type)
+        {
+            return &tmpl[i];
+        }
+    }
+    return NULL;
+}
+
+/* 调用方须持有 s_lock：分配一个对象槽位 */
+static StubObject* stub_alloc_object(CK_OBJECT_CLASS object_class, CK_KEY_TYPE key_type, const CK_ATTRIBUTE* label,
+                                     const CK_ATTRIBUTE* sensitive, const CK_ATTRIBUTE* extractable)
+{
+    StubObject* obj = NULL;
+    for (size_t i = 0u; i < STUB_MAX_OBJECTS; ++i)
+    {
+        if (!s_objects[i].used)
+        {
+            obj = &s_objects[i];
+            break;
+        }
+    }
+    if (obj == NULL)
+    {
+        return NULL;
+    }
+    memset(obj, 0, sizeof(*obj));
+    obj->used = 1;
+    obj->handle = ++s_next_object;
+    obj->object_class = object_class;
+    obj->key_type = key_type;
+    obj->sensitive = CK_TRUE;
+    obj->extractable = CK_FALSE;
+    obj->disabled = CK_FALSE;
+    if (label != NULL && label->pValue != NULL)
+    {
+        size_t len = label->ulValueLen;
+        if (len >= sizeof(obj->label))
+        {
+            len = sizeof(obj->label) - 1u;
+        }
+        memcpy(obj->label, label->pValue, len);
+        obj->label[len] = '\0';
+        obj->label_len = len;
+    }
+    if (sensitive != NULL && sensitive->pValue != NULL)
+    {
+        obj->sensitive = *(const CK_BBOOL*)sensitive->pValue;
+    }
+    if (extractable != NULL && extractable->pValue != NULL)
+    {
+        obj->extractable = *(const CK_BBOOL*)extractable->pValue;
+    }
+    return obj;
+}
+
+/* 调用方须持有 s_lock：把一个值写入属性缓冲，返回所需长度 */
+static CK_ULONG stub_write_attr(CK_VOID_PTR p_value, CK_ULONG value_len, const void* src, size_t src_len)
+{
+    if (p_value == NULL)
+    {
+        return (CK_ULONG)src_len;
+    }
+    size_t copied = src_len;
+    if (copied > (size_t)value_len)
+    {
+        copied = (size_t)value_len;
+    }
+    if (copied > 0u)
+    {
+        memcpy(p_value, src, copied);
+    }
+    return (CK_ULONG)src_len;
+}
+
+static void stub_delay(long delay_ms)
+{
+    struct timespec ts;
+    if (delay_ms <= 0)
+    {
+        return;
+    }
+    ts.tv_sec = delay_ms / 1000L;
+    ts.tv_nsec = (delay_ms % 1000L) * 1000000L;
+    (void)nanosleep(&ts, NULL);
+}
+
+void kms_stub_reset(void)
+{
+    pthread_mutex_lock(&s_lock);
+    s_init_rv = CKR_OK;
+    s_login_rv = CKR_OK;
+    s_open_rv = CKR_OK;
+    s_close_rv = CKR_OK;
+    s_finalize_rv = CKR_OK;
+    s_generate_rv = CKR_OK;
+    s_getattr_rv = CKR_OK;
+    s_setattr_rv = CKR_OK;
+    s_destroy_rv = CKR_OK;
+    s_sign_rv = CKR_OK;
+    s_decrypt_rv = CKR_OK;
+    s_find_init_rv = CKR_OK;
+    s_find_rv = CKR_OK;
+    s_find_final_rv = CKR_OK;
+    for (size_t i = 0u; i < STUB_ATTR_RV_COUNT; ++i)
+    {
+        s_attr_rv[i] = CKR_OK;
+    }
+    s_attr_rv[CKA_VALUE] = CKR_ATTRIBUTE_SENSITIVE;
+    s_attr_rv[CKA_PRIVATE_EXPONENT] = CKR_ATTRIBUTE_SENSITIVE;
+    s_open_delay_ms = 0;
+    s_forced_key_type = 0UL;
+    s_find_result = CK_INVALID_OBJECT_HANDLE;
+    s_init_calls = 0u;
+    s_login_calls = 0u;
+    s_open_calls = 0u;
+    s_close_calls = 0u;
+    s_finalize_calls = 0u;
+    s_generate_calls = 0u;
+    s_getattr_calls = 0u;
+    s_setattr_calls = 0u;
+    s_destroy_calls = 0u;
+    s_sign_calls = 0u;
+    s_decrypt_calls = 0u;
+    s_find_init_calls = 0u;
+    s_find_calls = 0u;
+    s_find_final_calls = 0u;
+    s_open_handles = 0u;
+    s_next_handle = 0;
+    memset(s_objects, 0, sizeof(s_objects));
+    s_next_object = CK_INVALID_OBJECT_HANDLE;
+    memset(s_sign_bytes, 0x11, sizeof(s_sign_bytes));
+    s_sign_len = 64u;
+    memset(s_decrypt_bytes, 0x22, sizeof(s_decrypt_bytes));
+    s_decrypt_len = 32u;
+    memset(s_public_bytes, 0x5a, sizeof(s_public_bytes));
+    s_public_len = 48u;
+    memset(s_find_label, 0, sizeof(s_find_label));
+    s_find_label_len = 0u;
+    s_find_class = 0UL;
+    s_log[0] = '\0';
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_inject(CK_RV initialize_rv, CK_RV login_rv, CK_RV open_rv, CK_RV close_rv, CK_RV finalize_rv)
+{
+    pthread_mutex_lock(&s_lock);
+    s_init_rv = initialize_rv;
+    s_login_rv = login_rv;
+    s_open_rv = open_rv;
+    s_close_rv = close_rv;
+    s_finalize_rv = finalize_rv;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_set_open_delay_ms(long delay_ms)
+{
+    pthread_mutex_lock(&s_lock);
+    s_open_delay_ms = delay_ms;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_set_rv(const char* fn_name, CK_RV rv)
+{
+    if (fn_name == NULL)
+    {
+        return;
+    }
+    pthread_mutex_lock(&s_lock);
+    if (strcmp(fn_name, "C_GenerateKeyPair") == 0)
+    {
+        s_generate_rv = rv;
+    }
+    else if (strcmp(fn_name, "C_GetAttributeValue") == 0)
+    {
+        s_getattr_rv = rv;
+    }
+    else if (strcmp(fn_name, "C_SetAttributeValue") == 0)
+    {
+        s_setattr_rv = rv;
+    }
+    else if (strcmp(fn_name, "C_DestroyObject") == 0)
+    {
+        s_destroy_rv = rv;
+    }
+    else if (strcmp(fn_name, "C_Sign") == 0)
+    {
+        s_sign_rv = rv;
+    }
+    else if (strcmp(fn_name, "C_Decrypt") == 0)
+    {
+        s_decrypt_rv = rv;
+    }
+    else if (strcmp(fn_name, "C_FindObjectsInit") == 0)
+    {
+        s_find_init_rv = rv;
+    }
+    else if (strcmp(fn_name, "C_FindObjects") == 0)
+    {
+        s_find_rv = rv;
+    }
+    else if (strcmp(fn_name, "C_FindObjectsFinal") == 0)
+    {
+        s_find_final_rv = rv;
+    }
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_set_attr_rv(CK_ATTRIBUTE_TYPE type, CK_RV rv)
+{
+    if (type >= STUB_ATTR_RV_COUNT)
+    {
+        return;
+    }
+    pthread_mutex_lock(&s_lock);
+    s_attr_rv[type] = rv;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_set_sign_output(const unsigned char* bytes, size_t len)
+{
+    if (bytes == NULL || len > sizeof(s_sign_bytes))
+    {
+        return;
+    }
+    pthread_mutex_lock(&s_lock);
+    memcpy(s_sign_bytes, bytes, len);
+    s_sign_len = len;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_set_decrypt_output(const unsigned char* bytes, size_t len)
+{
+    if (bytes == NULL || len > sizeof(s_decrypt_bytes))
+    {
+        return;
+    }
+    pthread_mutex_lock(&s_lock);
+    memcpy(s_decrypt_bytes, bytes, len);
+    s_decrypt_len = len;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_set_public_bytes(const unsigned char* bytes, size_t len)
+{
+    if (bytes == NULL || len > sizeof(s_public_bytes))
+    {
+        return;
+    }
+    pthread_mutex_lock(&s_lock);
+    memcpy(s_public_bytes, bytes, len);
+    s_public_len = len;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_inject_generate_key_type(CK_KEY_TYPE key_type)
+{
+    pthread_mutex_lock(&s_lock);
+    s_forced_key_type = key_type;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void kms_stub_set_find_result(CK_OBJECT_HANDLE handle)
+{
+    pthread_mutex_lock(&s_lock);
+    s_find_result = handle;
+    pthread_mutex_unlock(&s_lock);
+}
+
+CK_RV C_Initialize(CK_VOID_PTR p_init_args)
+{
+    (void)p_init_args;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_Initialize");
+    s_init_calls++;
+    CK_RV rv = s_init_rv;
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_Finalize(CK_VOID_PTR p_reserved)
+{
+    (void)p_reserved;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_Finalize");
+    s_finalize_calls++;
+    CK_RV rv = s_finalize_rv;
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_OpenSession(CK_SLOT_ID slot_id, CK_FLAGS flags, CK_VOID_PTR p_application, void* notify,
+                    CK_SESSION_HANDLE* out_session)
+{
+    (void)slot_id;
+    (void)flags;
+    (void)p_application;
+    (void)notify;
+
+    pthread_mutex_lock(&s_lock);
+    long delay = s_open_delay_ms;
+    pthread_mutex_unlock(&s_lock);
+    stub_delay(delay);
+
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_OpenSession");
+    s_open_calls++;
+    CK_RV rv = s_open_rv;
+    if (rv == CKR_OK && out_session != NULL)
+    {
+        *out_session = ++s_next_handle;
+        s_open_handles++;
+    }
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_CloseSession(CK_SESSION_HANDLE session)
+{
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_CloseSession");
+    s_close_calls++;
+    if (session != CK_INVALID_HANDLE && s_open_handles > 0u)
+    {
+        s_open_handles--;
+    }
+    CK_RV rv = s_close_rv;
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_Login(CK_SESSION_HANDLE session, CK_USER_TYPE user_type, CK_BYTE_PTR pin, CK_ULONG pin_len)
+{
+    (void)session;
+    (void)user_type;
+    (void)pin;
+    (void)pin_len;
+
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_Login");
+    s_login_calls++;
+    CK_RV rv = s_login_rv;
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_GenerateKeyPair(CK_SESSION_HANDLE session, CK_MECHANISM_PTR p_mechanism, CK_ATTRIBUTE_PTR p_public_template,
+                        CK_ULONG public_count, CK_ATTRIBUTE_PTR p_private_template, CK_ULONG private_count,
+                        CK_OBJECT_HANDLE_PTR p_public_key, CK_OBJECT_HANDLE_PTR p_private_key)
+{
+    (void)session;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_GenerateKeyPair");
+    s_generate_calls++;
+    CK_RV rv = s_generate_rv;
+    if (rv != CKR_OK || p_public_key == NULL || p_private_key == NULL || p_mechanism == NULL)
+    {
+        pthread_mutex_unlock(&s_lock);
+        return rv == CKR_OK ? CKR_GENERAL_ERROR : rv;
+    }
+
+    CK_KEY_TYPE key_type = CKK_RSA;
+    if (p_mechanism->mechanism == CKM_ECDSA)
+    {
+        key_type = CKK_EC;
+    }
+    if (s_forced_key_type != 0UL)
+    {
+        key_type = s_forced_key_type;
+    }
+
+    const CK_ATTRIBUTE* label = stub_find_attr(p_public_template, public_count, CKA_LABEL);
+    const CK_ATTRIBUTE* sensitive = stub_find_attr(p_private_template, private_count, CKA_SENSITIVE);
+    const CK_ATTRIBUTE* extractable = stub_find_attr(p_private_template, private_count, CKA_EXTRACTABLE);
+    StubObject* public_obj = stub_alloc_object(CKO_PUBLIC_KEY, key_type, label, NULL, NULL);
+    StubObject* private_obj = stub_alloc_object(CKO_PRIVATE_KEY, key_type, label, sensitive, extractable);
+    if (public_obj == NULL || private_obj == NULL)
+    {
+        rv = CKR_GENERAL_ERROR;
+    }
+    else
+    {
+        *p_public_key = public_obj->handle;
+        *p_private_key = private_obj->handle;
+    }
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_GetAttributeValue(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object, CK_ATTRIBUTE_PTR p_template,
+                          CK_ULONG count)
+{
+    (void)session;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_GetAttributeValue");
+    s_getattr_calls++;
+    CK_RV rv = s_getattr_rv;
+    if (rv != CKR_OK || p_template == NULL)
+    {
+        pthread_mutex_unlock(&s_lock);
+        return rv == CKR_OK ? CKR_GENERAL_ERROR : rv;
+    }
+    StubObject* obj = stub_find_object(object);
+    if (obj == NULL)
+    {
+        pthread_mutex_unlock(&s_lock);
+        return CKR_OBJECT_HANDLE_INVALID;
+    }
+    for (CK_ULONG i = 0u; i < count; ++i)
+    {
+        CK_ATTRIBUTE* attr = &p_template[i];
+        if (attr->type < STUB_ATTR_RV_COUNT && s_attr_rv[attr->type] != CKR_OK)
+        {
+            /* 公钥的 CKA_VALUE 是公开材料，不受敏感属性拒绝注入影响 */
+            if (attr->type == CKA_VALUE && obj->object_class == CKO_PUBLIC_KEY)
+            {
+                attr->ulValueLen = stub_write_attr(attr->pValue, attr->ulValueLen, s_public_bytes, s_public_len);
+                continue;
+            }
+            rv = s_attr_rv[attr->type];
+            break;
+        }
+        switch (attr->type)
+        {
+        case CKA_CLASS:
+            attr->ulValueLen =
+                stub_write_attr(attr->pValue, attr->ulValueLen, &obj->object_class, sizeof(obj->object_class));
+            break;
+        case CKA_KEY_TYPE:
+            attr->ulValueLen = stub_write_attr(attr->pValue, attr->ulValueLen, &obj->key_type, sizeof(obj->key_type));
+            break;
+        case CKA_LABEL:
+            attr->ulValueLen = stub_write_attr(attr->pValue, attr->ulValueLen, obj->label, obj->label_len);
+            break;
+        case CKA_SENSITIVE:
+            attr->ulValueLen = stub_write_attr(attr->pValue, attr->ulValueLen, &obj->sensitive, sizeof(obj->sensitive));
+            break;
+        case CKA_EXTRACTABLE:
+            attr->ulValueLen =
+                stub_write_attr(attr->pValue, attr->ulValueLen, &obj->extractable, sizeof(obj->extractable));
+            break;
+        case CKA_DISABLED:
+            attr->ulValueLen = stub_write_attr(attr->pValue, attr->ulValueLen, &obj->disabled, sizeof(obj->disabled));
+            break;
+        case CKA_VALUE:
+            if (obj->object_class == CKO_PUBLIC_KEY)
+            {
+                attr->ulValueLen = stub_write_attr(attr->pValue, attr->ulValueLen, s_public_bytes, s_public_len);
+            }
+            else
+            {
+                rv = CKR_ATTRIBUTE_SENSITIVE;
+            }
+            break;
+        case CKA_PRIVATE_EXPONENT:
+            rv = CKR_ATTRIBUTE_SENSITIVE;
+            break;
+        default:
+            rv = CKR_ATTRIBUTE_TYPE_INVALID;
+            break;
+        }
+        if (rv != CKR_OK)
+        {
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_SetAttributeValue(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object, CK_ATTRIBUTE_PTR p_template,
+                          CK_ULONG count)
+{
+    (void)session;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_SetAttributeValue");
+    s_setattr_calls++;
+    CK_RV rv = s_setattr_rv;
+    if (rv != CKR_OK || p_template == NULL)
+    {
+        pthread_mutex_unlock(&s_lock);
+        return rv == CKR_OK ? CKR_GENERAL_ERROR : rv;
+    }
+    StubObject* obj = stub_find_object(object);
+    if (obj == NULL)
+    {
+        pthread_mutex_unlock(&s_lock);
+        return CKR_OBJECT_HANDLE_INVALID;
+    }
+    for (CK_ULONG i = 0u; i < count; ++i)
+    {
+        if (p_template[i].type != CKA_DISABLED || p_template[i].pValue == NULL)
+        {
+            rv = CKR_ATTRIBUTE_TYPE_INVALID;
+            break;
+        }
+        obj->disabled = *(const CK_BBOOL*)p_template[i].pValue;
+    }
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_DestroyObject(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object)
+{
+    (void)session;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_DestroyObject");
+    s_destroy_calls++;
+    CK_RV rv = s_destroy_rv;
+    if (rv != CKR_OK)
+    {
+        pthread_mutex_unlock(&s_lock);
+        return rv;
+    }
+    for (size_t i = 0u; i < STUB_MAX_OBJECTS; ++i)
+    {
+        if (s_objects[i].used && s_objects[i].handle == object)
+        {
+            memset(&s_objects[i], 0, sizeof(s_objects[i]));
+            pthread_mutex_unlock(&s_lock);
+            return CKR_OK;
+        }
+    }
+    pthread_mutex_unlock(&s_lock);
+    return CKR_OBJECT_HANDLE_INVALID;
+}
+
+CK_RV C_Sign(CK_SESSION_HANDLE session, CK_BYTE_PTR p_data, CK_ULONG data_len, CK_BYTE_PTR p_signature,
+             CK_ULONG_PTR p_signature_len)
+{
+    (void)session;
+    (void)p_data;
+    (void)data_len;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_Sign");
+    s_sign_calls++;
+    CK_RV rv = s_sign_rv;
+    if (rv == CKR_OK && p_signature_len != NULL)
+    {
+        CK_ULONG need = (CK_ULONG)s_sign_len;
+        if (p_signature == NULL)
+        {
+            *p_signature_len = need;
+        }
+        else if (*p_signature_len < need)
+        {
+            rv = CKR_BUFFER_TOO_SMALL;
+            *p_signature_len = need;
+        }
+        else
+        {
+            memcpy(p_signature, s_sign_bytes, s_sign_len);
+            *p_signature_len = (CK_ULONG)s_sign_len;
+        }
+    }
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_Decrypt(CK_SESSION_HANDLE session, CK_BYTE_PTR p_encrypted, CK_ULONG encrypted_len, CK_BYTE_PTR p_data,
+                CK_ULONG_PTR p_data_len)
+{
+    (void)session;
+    (void)p_encrypted;
+    (void)encrypted_len;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_Decrypt");
+    s_decrypt_calls++;
+    CK_RV rv = s_decrypt_rv;
+    if (rv == CKR_OK && p_data_len != NULL)
+    {
+        CK_ULONG need = (CK_ULONG)s_decrypt_len;
+        if (p_data == NULL)
+        {
+            *p_data_len = need;
+        }
+        else if (*p_data_len < need)
+        {
+            rv = CKR_BUFFER_TOO_SMALL;
+            *p_data_len = need;
+        }
+        else
+        {
+            memcpy(p_data, s_decrypt_bytes, s_decrypt_len);
+            *p_data_len = (CK_ULONG)s_decrypt_len;
+        }
+    }
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_FindObjectsInit(CK_SESSION_HANDLE session, CK_ATTRIBUTE_PTR p_template, CK_ULONG count)
+{
+    (void)session;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_FindObjectsInit");
+    s_find_init_calls++;
+    CK_RV rv = s_find_init_rv;
+    memset(s_find_label, 0, sizeof(s_find_label));
+    s_find_label_len = 0u;
+    s_find_class = 0UL;
+    if (rv == CKR_OK && p_template != NULL)
+    {
+        const CK_ATTRIBUTE* label = stub_find_attr(p_template, count, CKA_LABEL);
+        const CK_ATTRIBUTE* object_class = stub_find_attr(p_template, count, CKA_CLASS);
+        if (label != NULL && label->pValue != NULL)
+        {
+            size_t len = label->ulValueLen;
+            if (len >= sizeof(s_find_label))
+            {
+                len = sizeof(s_find_label) - 1u;
+            }
+            memcpy(s_find_label, label->pValue, len);
+            s_find_label[len] = '\0';
+            s_find_label_len = len;
+        }
+        if (object_class != NULL && object_class->pValue != NULL)
+        {
+            s_find_class = *(const CK_OBJECT_CLASS*)object_class->pValue;
+        }
+    }
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_FindObjects(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE_PTR p_object, CK_ULONG max_count, CK_ULONG_PTR p_count)
+{
+    (void)session;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_FindObjects");
+    s_find_calls++;
+    CK_RV rv = s_find_rv;
+    if (rv != CKR_OK || p_object == NULL || p_count == NULL)
+    {
+        pthread_mutex_unlock(&s_lock);
+        return rv == CKR_OK ? CKR_GENERAL_ERROR : rv;
+    }
+    CK_ULONG found = 0u;
+    if (s_find_result != CK_INVALID_OBJECT_HANDLE && max_count > 0u)
+    {
+        StubObject* forced = stub_find_object(s_find_result);
+        if (forced != NULL && !forced->disabled)
+        {
+            p_object[found++] = s_find_result;
+        }
+    }
+    else
+    {
+        for (size_t i = 0u; i < STUB_MAX_OBJECTS && found < max_count; ++i)
+        {
+            StubObject* obj = &s_objects[i];
+            if (!obj->used || obj->disabled)
+            {
+                continue;
+            }
+            if (s_find_label_len > 0u &&
+                (obj->label_len != s_find_label_len || memcmp(obj->label, s_find_label, s_find_label_len) != 0))
+            {
+                continue;
+            }
+            if (s_find_class != 0UL && obj->object_class != s_find_class)
+            {
+                continue;
+            }
+            p_object[found++] = obj->handle;
+        }
+    }
+    *p_count = found;
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+CK_RV C_FindObjectsFinal(CK_SESSION_HANDLE session)
+{
+    (void)session;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_FindObjectsFinal");
+    s_find_final_calls++;
+    CK_RV rv = s_find_final_rv;
+    memset(s_find_label, 0, sizeof(s_find_label));
+    s_find_label_len = 0u;
+    s_find_class = 0UL;
+    pthread_mutex_unlock(&s_lock);
+    return rv;
+}
+
+int kms_stub_call_count(const char* fn_name)
+{
+    pthread_mutex_lock(&s_lock);
+    int count = 0;
+    if (strcmp(fn_name, "C_Initialize") == 0)
+    {
+        count = (int)s_init_calls;
+    }
+    else if (strcmp(fn_name, "C_Finalize") == 0)
+    {
+        count = (int)s_finalize_calls;
+    }
+    else if (strcmp(fn_name, "C_OpenSession") == 0)
+    {
+        count = (int)s_open_calls;
+    }
+    else if (strcmp(fn_name, "C_CloseSession") == 0)
+    {
+        count = (int)s_close_calls;
+    }
+    else if (strcmp(fn_name, "C_Login") == 0)
+    {
+        count = (int)s_login_calls;
+    }
+    else if (strcmp(fn_name, "C_GenerateKeyPair") == 0)
+    {
+        count = (int)s_generate_calls;
+    }
+    else if (strcmp(fn_name, "C_GetAttributeValue") == 0)
+    {
+        count = (int)s_getattr_calls;
+    }
+    else if (strcmp(fn_name, "C_SetAttributeValue") == 0)
+    {
+        count = (int)s_setattr_calls;
+    }
+    else if (strcmp(fn_name, "C_DestroyObject") == 0)
+    {
+        count = (int)s_destroy_calls;
+    }
+    else if (strcmp(fn_name, "C_Sign") == 0)
+    {
+        count = (int)s_sign_calls;
+    }
+    else if (strcmp(fn_name, "C_Decrypt") == 0)
+    {
+        count = (int)s_decrypt_calls;
+    }
+    else if (strcmp(fn_name, "C_FindObjectsInit") == 0)
+    {
+        count = (int)s_find_init_calls;
+    }
+    else if (strcmp(fn_name, "C_FindObjects") == 0)
+    {
+        count = (int)s_find_calls;
+    }
+    else if (strcmp(fn_name, "C_FindObjectsFinal") == 0)
+    {
+        count = (int)s_find_final_calls;
+    }
+    pthread_mutex_unlock(&s_lock);
+    return count;
+}
+
+size_t kms_stub_call_log(char* out, size_t cap)
+{
+    pthread_mutex_lock(&s_lock);
+    size_t len = strlen(s_log);
+    if (cap > 0u)
+    {
+        size_t copied = len < cap - 1u ? len : cap - 1u;
+        memcpy(out, s_log, copied);
+        out[copied] = '\0';
+    }
+    pthread_mutex_unlock(&s_lock);
+    return len;
+}
+
+size_t kms_stub_open_handle_count(void)
+{
+    pthread_mutex_lock(&s_lock);
+    size_t count = s_open_handles;
+    pthread_mutex_unlock(&s_lock);
+    return count;
+}
+
+size_t kms_stub_object_handle_count(void)
+{
+    pthread_mutex_lock(&s_lock);
+    size_t count = (size_t)s_next_object;
+    pthread_mutex_unlock(&s_lock);
+    return count;
+}
+
+size_t kms_stub_live_object_count(void)
+{
+    pthread_mutex_lock(&s_lock);
+    size_t count = 0u;
+    for (size_t i = 0u; i < STUB_MAX_OBJECTS; ++i)
+    {
+        if (s_objects[i].used)
+        {
+            ++count;
+        }
+    }
+    pthread_mutex_unlock(&s_lock);
+    return count;
+}
