@@ -19,7 +19,7 @@ endif
 SRC := $(wildcard src/*.c)
 OBJ := $(patsubst src/%.c,target/%.o,$(SRC))
 
-.PHONY: all build test unit integration regression check clean help
+.PHONY: all build test unit integration regression acceptance check clean help
 
 all: check test
 
@@ -41,6 +41,9 @@ integration:
 regression:
 	@sh tests/run.sh regression
 
+acceptance:
+	@sh tests/acceptance/acceptance.sh
+
 check:
 	@sh docs/harness/checks/harness-check.sh
 	@sh docs/harness/checks/role-isolation-check.sh
@@ -59,5 +62,6 @@ help:
 	  'make unit         单元测试' \
 	  'make integration  集成测试' \
 	  'make regression   回归测试' \
+	  'make acceptance   kms-init 7项验收脚本（输出 target/acceptance/acceptance-report.md）' \
 	  'make build        构建 src/ 源码（stub: KMS_TEST_STUB=1；生产: PKCS11_INC + PKCS11_LIB）' \
 	  'make clean        清理构建产物'

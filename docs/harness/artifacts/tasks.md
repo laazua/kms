@@ -10,17 +10,21 @@
 
 ### 阶段 5：测试、审计与部署
 - T5-01 SoftHSM 开发测试 + 真实 HSM 差异说明 + 厂商适配文档 — 验收：差异清单
-- T5-02 单元测试（函数/类写完立刻补测） — 验收：tests/unit/ 覆盖
-- T5-03 集成测试（模块/服务组装后接口协作） — 验收：tests/integration/ 覆盖
-- T5-04 回归测试（功能完成后/改动后确认旧功能） — 验收：tests/regression/ 覆盖
-- T5-05 验收脚本：不可导出/CSR+链/CRL/无证书拒绝/无泄漏/并发压测/零化 — 验收：全部通过
 - T5-06 安全审计清单 — 验收：清单文档
 - T5-07 部署文档与运维手册 — 验收：文档可按步骤执行
 - T5-08 Makefile/CMake：库路径、头文件路径、运行时依赖 — 验收：clean build 通过
 
 ## doing（实现中）
 
+（无）
+
 ## done（已完成）
+
+### 阶段 5：测试、审计与部署
+- T5-02 单元测试（函数/类写完立刻补测） — 证据：命令 make unit KMS_TEST_STUB=1 — 退出码 0
+- T5-03 集成测试（模块/服务组装后接口协作） — 证据：文件 tests/integration/test_acceptance_kms_init.c
+- T5-04 回归测试（功能完成后/改动后确认旧功能） — 证据：文件 tests/regression/test_regression_core.c
+- T5-05 验收脚本：不可导出/CSR+链/CRL/无证书拒绝/无泄漏/并发压测/零化 — 证据：产物 tests/acceptance/acceptance.sh
 
 ### 阶段 4：远程 mTLS 服务与客户端
 - R4-01 签名接口：请求含数据/摘要+密钥标识+模板参数，返回签名/证书，不含私钥 — 证据：产物 src/sign_request.c

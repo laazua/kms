@@ -60,6 +60,7 @@ case "$suite" in
     ;;
   regression)
     run regression/harness_stable.sh
+    run_c_suite regression
     ;;
   all)
     run unit/harness_structure.sh
@@ -67,6 +68,7 @@ case "$suite" in
     run regression/harness_stable.sh
     run_c_suite unit
     run_c_suite integration
+    run_c_suite regression
     ;;
   *) echo "用法: sh tests/run.sh <unit|integration|regression|all>" >&2; exit 2 ;;
 esac
