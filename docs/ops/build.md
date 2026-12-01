@@ -1,0 +1,84 @@
+# KMS 构建说明（T5-08）
+
+角色：generator ／ 会话ID：ses_generator_5_2 ／ 父会话：ses_main_kms ／ 时间：2026-11-30
+
+> 关联：`docs/harness/artifacts/spec-5.md` T5-08、`docs/harness/artifacts/sprint-5.2.md`。**Makefile 为唯一操作入口**；不引入 CMake、meson 或第二套构建入口。
+
+## 1. 构建入口（唯一）
+
+所有构建/测试/验收操作通过根目录 `Makefile`：
+
+| 目标 | 说明 |
+|---|---|
+| `make help` | 查看目标说明 |
+| `make check` | harness 自检（结构/角色/功能点/证据/轮次） |
+| `make build` | 编译 `src/*.c` 到 `target/*.o` |
+| `make test` | 全部测试（unit + integration + regression） |
+| `make unit` | 单元测试 |
+| `make integration` | 集成测试 |
+| `make regression` | 回归测试 |
+| `make acceptance` | kms-init 7 项验收脚本，输出 `target/acceptance/acceptance-report.md` |
+| `make clean` | 清理 `target/` |
+
+> 不要直接调用 `tests/run.sh` 或 `docs/harness/checks/*.sh`，它们是 Makefile 调用的内部脚本。
+
+## 2. 构建输入（4 类）
+
+| 类别 | 变量/输入 | 默认/说明 | stub 口径 | 生产口径 |
+|---|---|---|---|---|
+| 编译器 | `CC` | 默认 `gcc` | `gcc` 或 `clang` | 同左，按生产工具链固定 |
+| 编译选项 | `CFLAGS`（由 `CFLAGS_BASE` 组装） | `-std=c11 -Wall -Wextra -Werror -pthread` | 追加 `-DKMS_TEST_STUB -I$(CURDIR)/tests/stub` | 不加 stub 宏；可追加生产优化/审计选项（需兼容策略） |
+| Stub 开关 | `KMS_TEST_STUB` | 未设置为生产构建 | `KMS_TEST_STUB=1` | 不设置或置空 |
+| PKCS#11 头文件/库 | `PKCS11_INC`、`PKCS11_LIB` | 可选 | 通常不需要（stub 提供头与实现） | `PKCS11_INC` 指向厂商头文件目录，`PKCS11_LIB` 指向厂商库链接参数 |
+
+构建命令示例（环境变量名/路径占位，不含口令）：
+
+```sh
+# stub 验收
+make clean && make build KMS_TEST_STUB=1
+
+# 生产构建（路径按现场填写）
+make clean && make build PKCS11_INC=/opt/vendor/include PKCS11_LIB='-L/opt/vendor/lib -lvendorpkcs11'
+```
+
+## 3. 构建输出（3 类）
+
+| 类别 | 路径/产物 | 说明 |
+|---|---|---|
+| 目标文件 | `target/*.o` | `src/*.c` 编译产物，由 `make build` 生成 |
+| 测试二进制 | `target/bin/<suite>_test_*` | stub 模式下 `tests/run.sh` 编译生成，`target/` 不提交 |
+| 验收报告 | `target/acceptance/acceptance-report.md` | `make acceptance` 生成，含 7 项结果、时间戳、环境口径、Git HEAD、证据日志路径 |
+
+> `target/` 为生成物目录，`make clean` 删除。
+
+## 4. 库路径/头文件/运行时依赖
+
+| 依赖 | 类型 | stub | 生产 |
+|---|---|---|---|
+| OpenSSL `libcrypto`、`libssl` | 链接库 + 头文件 | 必需（mTLS/签名验签） | 必需 |
+| pthread | 系统库 | 必需 | 必需 |
+| PKCS#11 头文件 | 编译期 | `tests/stub/` 提供 | `PKCS11_INC` 指向厂商头文件 |
+| PKCS#11 动态库 | 运行期/链接期 | `tests/stub/pkcs11.c` 编译入测试 | `PKCS11_LIB` 指向厂商库；运行时 LD_LIBRARY_PATH 按现场配置 |
+| SoftHSM/厂商 HSM | 运行期 | 不需要 | **环境验证项/未在本机验收** |
+
+## 5. stub/生产差异
+
+| 维度 | stub (`KMS_TEST_STUB=1`) | 生产 (`PKCS11_INC/PKCS11_LIB`) |
+|---|---|---|
+| PKCS#11 实现 | `tests/stub/pkcs11.c` 固定测试行为 | 厂商 PKCS#11 库 |
+| 私钥运算 | 测试密钥在进程内模拟，不代表 HSM 隔离 | 私钥在 HSM 内，应用仅持句柄 |
+| CKA 强制 | 断言口径可测 | 必须真机读回并复验 |
+| 性能 | 本机内存延迟 | 真机基线重测，**环境验证项** |
+| 验收结论 | 本机 stub PASS | 不代表真机已验收；需现场验证 |
+
+## 6. 验收命令
+
+```sh
+make clean && make build KMS_TEST_STUB=1
+make check
+make test KMS_TEST_STUB=1
+make acceptance KMS_TEST_STUB=1
+make help
+```
+
+预期：上述命令退出码均为 0（本机 stub 口径）。真实 HSM/SoftHSM 真机行为为**环境验证项/未在本机验收**。

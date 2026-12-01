@@ -1,11 +1,11 @@
 # 进度看板（阶段与 sprint 视图；状态源见 registry.md）
 
 ## 当前状态
-- 阶段：5 — 测试、审计与部署（S5.1 已验收 PASS，待 S5.2）
-- 当前 sprint：S5.2 — 审计、文档与构建收口（T5-01,T5-06~08，待契约）
-- 功能点：`registry.md`（注册源）/ `tasks.md`（视图）：todo 4 / doing 0 / done 37
-- 下一步：S5.2 planner 产出契约 → generator TDD 实现 → 独立 evaluator 验收 → 阶段 5 人工确认
-- 当前动作：S5.1（T5-02~05）evaluator ses_independent_0_2 验收 PASS，已同步 registry/tasks/progress；待 git 提交闭环
+- 阶段：5 — 测试、审计与部署（S5.2 evaluator PASS，待人工确认阶段5门禁）
+- 当前 sprint：S5.2 — 审计、文档与构建收口（T5-01,T5-06~08）
+- 功能点：`registry.md`（注册源）/ `tasks.md`（视图）：todo 0 / doing 0 / done 41
+- 下一步：待人工确认阶段5门禁（人工确认前不得将阶段5标记完成）
+- 当前动作：ses_independent_0_2 独立验收 S5.2 PASS；已同步 registry/tasks/progress；待用户人工确认阶段 5
 
 ## Sprint 列表（阶段 0）
 - [x] 0.1 harness 目录、三角色、产物模板、AGENTS.md 唯一入口
@@ -24,7 +24,7 @@
 - S4.1 远程签名服务与接口：R4-01~03（R4-01 签名接口：请求含数据/摘要+密钥标识+模板参数、返回签名/证书且不含私钥；R4-02 mTLS 双向证书校验+基于证书访问控制、TLS 1.2+；R4-03 源 IP/网段白名单+独立网络区配置）— 门禁 evaluator PASS，须附安全审计项；规格见 `spec-4.md` [已完成，evaluation-4.1.md 3/3 PASS]
 - S4.2 安全与运维：R4-04~06（R4-04 多实例/故障转移+客户端超时/重试/故障转移；R4-05 运维接口：健康检查/HSM 会话状态/密钥元数据列表/脱敏审计日志；R4-06 配置集中管理：HSM 库路径/令牌标签/密钥标签/证书策略文件/mTLS 证书路径）— 门禁 evaluator PASS，须附安全审计项；规格见 `spec-4.md` [已完成，evaluation-4.2.md 3/3 PASS]
 - S5.1 测试与验收闭环：T5-02~05（单元基线映射、集成并发/7项聚合、C 回归基线、验收脚本 make acceptance）— 门禁 evaluator PASS；规格见 `spec-5.md`，契约见 `sprint-5.1.md` [已完成，evaluation-5.1.md 4/4 PASS]
-- S5.2 审计、文档与构建收口：T5-01、T5-06~08（SoftHSM/真机差异、安全审计清单、部署运维文档、构建脚本）— 门禁 evaluator PASS + 人工确认；规格见 `spec-5.md` [todo]
+- S5.2 审计、文档与构建收口：T5-01、T5-06~08（SoftHSM/真机差异、安全审计清单、部署运维文档、构建脚本）— evaluator PASS（ses_independent_0_2，evaluation-5.2.md）；待人工确认阶段5门禁；规格见 `spec-5.md`，契约见 `sprint-5.2.md` [PASS，待人工确认]
 
 ## 测试
 - 入口：`make test`

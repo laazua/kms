@@ -39,11 +39,11 @@
 | R4-04 | 多实例与故障转移 | 4 | done | 产物 src/cluster.c |
 | R4-05 | 运维接口与审计 | 4 | done | 产物 src/ops_endpoints.c |
 | R4-06 | 配置项集中管理 | 4 | done | 产物 src/server_config.c |
-| T5-01 | SoftHSM 与真实 HSM 差异 | 5 | todo | — |
+| T5-01 | SoftHSM 与真实 HSM 差异 | 5 | done | 产物 docs/design/softhsm-vs-hsm.md |
 | T5-02 | 单元测试 | 5 | done | 命令 make unit KMS_TEST_STUB=1 — 退出码 0 |
 | T5-03 | 集成测试 | 5 | done | 文件 tests/integration/test_acceptance_kms_init.c |
 | T5-04 | 回归测试 | 5 | done | 文件 tests/regression/test_regression_core.c |
 | T5-05 | 验收脚本 | 5 | done | 产物 tests/acceptance/acceptance.sh |
-| T5-06 | 安全审计清单 | 5 | todo | — |
-| T5-07 | 部署与运维文档 | 5 | todo | — |
-| T5-08 | 构建脚本 | 5 | todo | — |
+| T5-06 | 安全审计清单 | 5 | done | 产物 docs/security/audit-checklist.md |
+| T5-07 | 部署与运维文档 | 5 | done | 产物 docs/ops/deployment.md |
+| T5-08 | 构建脚本 | 5 | done | 产物 docs/ops/build.md |
