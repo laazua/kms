@@ -18,8 +18,10 @@ endif
 
 SRC := $(wildcard src/*.c)
 OBJ := $(patsubst src/%.c,target/%.o,$(SRC))
+CLIENT_SRC := examples/mtls_client.c
+CLIENT_BIN := target/mtls_client_demo
 
-.PHONY: all build test unit integration regression acceptance check clean help
+.PHONY: all build client test unit integration regression acceptance check clean help
 
 all: check test
 
@@ -28,6 +30,10 @@ build: $(OBJ)
 target/%.o: src/%.c
 	@mkdir -p target
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
+
+client: $(OBJ)
+	@mkdir -p target
+	$(CC) $(CFLAGS_BASE) -Isrc -Iexamples -DKMS_CLIENT_MAIN $(CLIENT_SRC) $(OBJ) $(LDLIBS) -o $(CLIENT_BIN)
 
 test:
 	@sh tests/run.sh all
@@ -64,4 +70,5 @@ help:
 	  'make regression   回归测试' \
 	  'make acceptance   kms-init 7项验收脚本（输出 target/acceptance/acceptance-report.md）' \
 	  'make build        构建 src/ 源码（stub: KMS_TEST_STUB=1；生产: PKCS11_INC + PKCS11_LIB）' \
+	  'make client       构建 mTLS 客户端示例（target/mtls_client_demo，需 PKCS11_INC/PKCS11_LIB 或 KMS_TEST_STUB=1）' \
 	  'make clean        清理构建产物'
