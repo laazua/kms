@@ -1,0 +1,23 @@
+# config/kms-server.conf.example — KMS 远程 mTLS 服务配置样例（R4-01~03 / S4.1）
+# 独立网络区部署；本文件不含任何 PIN/口令字面量，PIN 只以环境变量名出现。
+# PIN 来源口径复用阶段 2 pin_provider：环境变量 / 受控文件 / 外部代理注入，绝不硬编码。
+
+# ---- 独立网络区（R4-03）----
+listen_addr=127.0.0.1          # 独立网络区绑定地址；生产改为该网络区内网地址
+port=8443
+network_zone=dmz-kms           # 独立网络区标识
+
+# ---- mTLS（R4-02，TLS 1.2+，OpenSSL 3.5.8，最低版本恒为 TLS1_2_VERSION）----
+tls.ca=/etc/kms/tls/ca.crt
+tls.crt=/etc/kms/tls/server.crt
+tls.key=/etc/kms/tls/server.key
+tls.min_version=1.2            # 最低 TLS 1.2；TLS 1.3 自动支持；禁用低版本与弱套件
+
+# ---- 访问控制 ----
+acl.file=config/acl.example        # 客户端证书 CN → 操作/密钥标识白名单
+ip_acl.file=config/ip_acl.example  # 源 IP/网段白名单
+
+# ---- PIN（仅环境变量名，无任何口令字面量）----
+# PIN 不在本文件出现；运行时从环境变量读取，或用 pin_provider 的受控文件/外部代理注入。
+pin.env=KMS_PIN                 # PIN 来源环境变量名（值由部署环境注入，本文件不含口令）
+# 可选：pin.source=env|file|agent（沿用阶段 2 pin_provider 口径）

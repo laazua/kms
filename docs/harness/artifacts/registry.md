@@ -33,9 +33,9 @@
 | C3-06 | CRL 生成与签名 | 3 | done | 产物 src/crl_issuer.c |
 | C3-07 | OCSP 接口预留 | 3 | done | 产物 src/ocsp_sign.h |
 | C3-08 | 证书链验证 | 3 | done | 产物 src/cert_chain.c |
-| R4-01 | 签名接口请求/响应 | 4 | todo | — |
-| R4-02 | mTLS 与访问控制 | 4 | todo | — |
-| R4-03 | IP 白名单与网络区 | 4 | todo | — |
+| R4-01 | 签名接口请求/响应 | 4 | done | 产物 src/sign_request.c |
+| R4-02 | mTLS 与访问控制 | 4 | done | 产物 src/tls_transport.c |
+| R4-03 | IP 白名单与网络区 | 4 | done | 产物 src/ip_acl.c |
 | R4-04 | 多实例与故障转移 | 4 | todo | — |
 | R4-05 | 运维接口与审计 | 4 | todo | — |
 | R4-06 | 配置项集中管理 | 4 | todo | — |

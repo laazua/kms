@@ -9,7 +9,7 @@ export KMS_HARNESS_TEST=1
 
 CC_BIN=${CC:-gcc}
 CFLAGS="-std=c11 -Wall -Wextra -pthread"
-LIBS="-pthread -lcrypto"
+LIBS="-pthread -lssl -lcrypto"
 if [ "${KMS_TEST_STUB:-0}" = "1" ]; then
   CFLAGS="$CFLAGS -DKMS_TEST_STUB -I$ROOT/tests/stub"
 fi
@@ -27,17 +27,21 @@ run_c_suite() {
     echo "== 跳过 C $dir 测试：本机无厂商库，需 KMS_TEST_STUB=1 =="
     return
   fi
+  # 生成 mTLS 测试夹具（仅测试用，非生产适配）
+  sh "$ROOT/tests/fixtures/tls/gen_tls_fixtures.sh" >/dev/null 2>&1 || sh "$ROOT/tests/fixtures/tls/gen_tls_fixtures.sh"
   mkdir -p "$ROOT/build/bin"
   for f in "$ROOT/tests/$dir"/test_*.c; do
     [ -e "$f" ] || continue
     bin="$ROOT/build/bin/${dir}_$(basename "${f%.c}")"
     echo "== 编译 C 测试 $f =="
-    $CC_BIN $CFLAGS -I"$ROOT/src" "$f" "$ROOT/src/pkcs11_adapter.c" "$ROOT/src/session_pool.c" \
+    $CC_BIN $CFLAGS -I"$ROOT/src" -I"$ROOT/examples" "$f" "$ROOT/src/pkcs11_adapter.c" "$ROOT/src/session_pool.c" \
       "$ROOT/src/key_manager.c" "$ROOT/src/crypto_ops.c" "$ROOT/src/mem_guard.c" \
       "$ROOT/src/key_rotation.c" "$ROOT/src/pin_provider.c" \
       "$ROOT/src/csr_parser.c" "$ROOT/src/cert_policy.c" \
       "$ROOT/src/openssl_p11_signer.c" "$ROOT/src/cert_issuer.c" \
       "$ROOT/src/crl_issuer.c" "$ROOT/src/cert_chain.c" \
+      "$ROOT/src/sign_request.c" "$ROOT/src/tls_transport.c" "$ROOT/src/cert_acl.c" "$ROOT/src/ip_acl.c" \
+      "$ROOT/src/rest_server.c" "$ROOT/examples/mtls_client.c" \
       "$ROOT/tests/stub/pkcs11.c" $LIBS -o "$bin"
     echo "== 运行 C 测试 $bin =="
     "$bin"

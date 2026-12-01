@@ -11,7 +11,7 @@ endif
 ifdef PKCS11_INC
 CFLAGS_BASE += -I$(PKCS11_INC)
 endif
-LDLIBS += -pthread
+LDLIBS += -pthread -lssl -lcrypto
 ifdef PKCS11_LIB
 LDLIBS += $(PKCS11_LIB)
 endif

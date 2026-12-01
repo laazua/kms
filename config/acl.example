@@ -1,0 +1,6 @@
+# config/acl.example — 客户端证书访问控制样例（R4-02）
+# 行格式：allow <subject_cn> <ops> <key_id,...>
+#   ops 为十进制位掩码：位 1<<(op-1)，op=1 SIGN → 1，op=2 ISSUE → 2，二者均可 → 3；
+#   key_id,... 逗号分隔，仅放行表中明确授权的密钥标识（最小权限）。# 开头为注释。
+# 仅示例；生产请按实际客户端 CN 与密钥标识调整。客户端证书 CN=client-ok（本地 mTLS 测试夹具同名，仅测试用）。
+allow client-ok 3 signing-key
