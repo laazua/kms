@@ -44,7 +44,7 @@
         }                                                                                                              \
     } while (0)
 
-#define TLS_DIR "tests/fixtures/tls"
+#define TLS_DIR "target/tls"
 #define CA_CRT TLS_DIR "/ca.crt"
 #define SERVER_CRT TLS_DIR "/server.crt"
 #define SERVER_KEY TLS_DIR "/server.key"

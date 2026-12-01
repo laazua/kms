@@ -88,7 +88,7 @@
 
 本机无厂商 PKCS#11 库/SoftHSM；本机仅在 stub 口径（`KMS_TEST_STUB=1` → `-DKMS_TEST_STUB -I tests/stub`、`-lssl -lcrypto -lpthread`、stub 固定测试密钥使 mTLS/验签可测）判定；生产构建 `PKCS11_INC`/`PKCS11_LIB` 指向厂商头文件与动态库，不因缺库在本机判定。
 
-**stub/生产差异**：stub `C_Sign` 用一次性测试密钥对摘要/DigestInfo 做真实 PKCS#1 v1.5 签名使验签可测，不模拟真实 HSM 隔离/访问控制/性能；生产 `C_Sign` 在厂商 HSM 内完成，应用只持句柄；mTLS 测试证书为一次性测试密钥（`tests/fixtures/tls/`，仅测试用、不进生产构建）。
+**stub/生产差异**：stub `C_Sign` 用一次性测试密钥对摘要/DigestInfo 做真实 PKCS#1 v1.5 签名使验签可测，不模拟真实 HSM 隔离/访问控制/性能；生产 `C_Sign` 在厂商 HSM 内完成，应用只持句柄；mTLS 测试证书为一次性测试密钥，源夹具 `tests/fixtures/tls/gen_tls_fixtures.sh` + `README.md`，运行时生成输出 `target/tls/`（仅测试用、不进生产构建、不写 `tests/fixtures/tls/`、`target/` 不提交）。
 
 **真机环境验证项**（具备厂商库/SoftHSM 与真实证书的环境复验）：
 - 生产 `PKCS11_INC`/`PKCS11_LIB` 厂商库真实 `C_Sign` 在 HSM 内签名验签、CK_RV 口径、`C_FindObjects*` 检索真实标签。
@@ -96,3 +96,7 @@
 - 真机 mTLS 部署：真实 CA/证书链/吊销状态复核、主机名/SAN、TLS 1.2/1.3 协商、禁用弱套件、独立网络区绑定与防火墙、真实对端地址取 IP。
 - 真机性能基线替换：本机 stub loopback 数值（握手+签名+验签/纯握手，N=100）不代表真实 HSM/网络延迟；契约本机阈值（纯握手 <5ms、全流程 <10ms）在本机慢速口径下逐项诚实输出，真机基线重测。本机实测纯握手 ~5–6ms（本机 4 核 OpenSSL 3.5.8 + stub + socketpair/TCP loopback）边界，全流程 ~8–10ms/次 <10ms。
 - 审计日志实体输出与脱敏落地、配置集中管理、多实例/故障转移、客户端超时/重试/故障转移、运维接口属 S4.2/阶段 5。
+
+## 修订注记
+
+- 2026-11-30 SPRINT-TLS-FIXTURES-TARGET：evaluator ses_independent_0_2 复核，仅将运行时 TLS 测试夹具产物路径由 `tests/fixtures/tls/` 生成证书改为 `target/tls/`，源夹具 `tests/fixtures/tls/gen_tls_fixtures.sh`+`README.md` 保留；不改变 mTLS/CKA/CK_RV/零化/PIN/审计/私钥不出 HSM/TLS1.2+ 任一安全语义。

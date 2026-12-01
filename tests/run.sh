@@ -29,10 +29,10 @@ run_c_suite() {
   fi
   # 生成 mTLS 测试夹具（仅测试用，非生产适配）
   sh "$ROOT/tests/fixtures/tls/gen_tls_fixtures.sh" >/dev/null 2>&1 || sh "$ROOT/tests/fixtures/tls/gen_tls_fixtures.sh"
-  mkdir -p "$ROOT/build/bin"
+  mkdir -p "$ROOT/target/bin" "$ROOT/target/tls"
   for f in "$ROOT/tests/$dir"/test_*.c; do
     [ -e "$f" ] || continue
-    bin="$ROOT/build/bin/${dir}_$(basename "${f%.c}")"
+    bin="$ROOT/target/bin/${dir}_$(basename "${f%.c}")"
     echo "== 编译 C 测试 $f =="
     $CC_BIN $CFLAGS -I"$ROOT/src" -I"$ROOT/examples" "$f" "$ROOT/src/pkcs11_adapter.c" "$ROOT/src/session_pool.c" \
       "$ROOT/src/key_manager.c" "$ROOT/src/crypto_ops.c" "$ROOT/src/mem_guard.c" \
@@ -42,6 +42,7 @@ run_c_suite() {
       "$ROOT/src/crl_issuer.c" "$ROOT/src/cert_chain.c" \
       "$ROOT/src/sign_request.c" "$ROOT/src/tls_transport.c" "$ROOT/src/cert_acl.c" "$ROOT/src/ip_acl.c" \
       "$ROOT/src/rest_server.c" "$ROOT/examples/mtls_client.c" \
+      "$ROOT/src/cluster.c" "$ROOT/src/ops_endpoints.c" "$ROOT/src/audit_log.c" "$ROOT/src/server_config.c" \
       "$ROOT/tests/stub/pkcs11.c" $LIBS -o "$bin"
     echo "== 运行 C 测试 $bin =="
     "$bin"

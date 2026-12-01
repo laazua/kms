@@ -28,7 +28,7 @@
         }                                                                                                              \
     } while (0)
 
-#define TLS_DIR "tests/fixtures/tls"
+#define TLS_DIR "target/tls"
 #define CLIENT_OK_CRT TLS_DIR "/client.crt"
 #define CLIENT_BAD_CRT TLS_DIR "/unauthorized.crt"
 

@@ -15,11 +15,11 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#define CA "tests/fixtures/tls/ca.crt"
-#define SC "tests/fixtures/tls/server.crt"
-#define SK "tests/fixtures/tls/server.key"
-#define CC "tests/fixtures/tls/client.crt"
-#define CKF "tests/fixtures/tls/client.key"
+#define CA "target/tls/ca.crt"
+#define SC "target/tls/server.crt"
+#define SK "target/tls/server.key"
+#define CC "target/tls/client.crt"
+#define CKF "target/tls/client.key"
 #include <stddef.h>
 static KmsServerConfig cfg;
 static void* srv(void* p)

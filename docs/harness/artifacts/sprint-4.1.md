@@ -132,7 +132,7 @@
 
 - `examples/mtls_client.c`：最小 mTLS 客户端（OpenSSL `SSL_*` API，不用 curl CLI，保证 C 可断言），提供 `int kms_mtls_client_call(const char* host, int port, const char* ca_file, const char* cert_file, const char* key_file, const char* req_wire, size_t req_len, char* out_resp, size_t cap, size_t* out_len, char* err, size_t err_cap)` 供集成测试链接调用；`main` 置于 `#ifdef KMS_CLIENT_MAIN` 下，供人工演示。本 sprint 只覆盖连接→签名→验签；超时/重试/故障转移由 S4.2 在同一文件扩展。
 
-- `tests/fixtures/tls/`：测试用证书夹具与生成脚本，全部标注「仅测试用、非生产适配」。`gen_tls_fixtures.sh`（调用 `openssl req`/`openssl x509` CLI 生成）固定产出：自签 `ca.crt`/`ca.key`、服务端 `server.crt`/`server.key`（CN=`localhost`，SAN DNS:localhost + IP:127.0.0.1）、授权客户端 `client.crt`/`client.key`（CN=`client-ok`）、未授权客户端 `unauthorized.crt`/`unauthorized.key`（CN=`client-bad`，由同一测试 CA 签发但不在 ACL 白名单）；`README.md` 写明仅测试用、私钥为测试密钥、不进入生产构建。
+- `tests/fixtures/tls/`：保留已提交源夹具 `gen_tls_fixtures.sh` + `README.md`，全部标注「仅测试用、非生产适配」。`gen_tls_fixtures.sh`（调用 `openssl req`/`openssl x509` CLI 生成）固定产出到 `target/tls/`：自签 `ca.crt`/`ca.key`、服务端 `server.crt`/`server.key`（CN=`localhost`，SAN DNS:localhost + IP:127.0.0.1）、授权客户端 `client.crt`/`client.key`（CN=`client-ok`）、未授权客户端 `unauthorized.crt`/`unauthorized.key`（CN=`client-bad`，由同一测试 CA 签发但不在 ACL 白名单）；运行后不写 `tests/fixtures/tls/`；生成证书位置唯一 `target/tls/`、仅测试用、不进入生产构建、`target/` 不提交；`README.md` 写明仅测试用、私钥为测试密钥、不进入生产构建。
 
 - `tests/unit/test_sign_request.c`：C 单元测试，真实断言（失败即非零退出，不以 shell `grep` 充当功能单元测试）：请求解析正例/非法字段/超长拒绝、`op=SIGN` 验签成功、`op=ISSUE` 证书可回读、`kms_sign_wire_no_private_field` 私有字段拒绝、CK_RV 注入负例、零化回读、缓冲无泄漏。
 - `tests/unit/test_tls_transport.c`：C 单元测试，真实断言：`kms_tls_min_proto_version() == TLS1_2_VERSION`、服务端 `SSL_CTX` 设 `SSL_VERIFY_FAIL_IF_NO_PEER_CERT`、客户端验服务端证书与 `SSL_set1_host`、无客户端证书握手失败、过期/错误 CA 证书握手失败、SSL_CTX/SSL 对象释放。
@@ -164,7 +164,7 @@
 10. 请求/响应无私钥材料与审计脱敏：审计/日志不记录私钥、PIN、待签原文与签名位串 — 验证方式：源码审查日志输出仅含密钥标识、操作类型、结果码、时间戳与句柄；`tests/unit/test_sign_request.c` 断言 `kms_sign_wire_no_private_field`（验收项 2）与 `kms_stub_sign_input_log` 只记长度不记原文；evaluator 核对 `docs/design/mtls-service.md` 审计脱敏字段白名单，并断言测试日志缓冲不含 `PIN=`、`private`、`BEGIN PRIVATE KEY` 等敏感串（C 断言）。
 11. CK_RV 全检查与错误路径无泄漏：`C_Sign` 与 PKCS#11 调用失败时返回可控错误码，SSL/对象/会话完整清理 — 验证方式：`tests/unit/test_sign_request.c` 用 `kms_stub_set_rv("C_Sign", CKR_GENERAL_ERROR)` 与 `CKR_BUFFER_TOO_SMALL` 逐条注入，断言返回负错误码、`kms_stub_live_object_count` 回到基线；`tests/unit/test_tls_transport.c` 注入错误证书路径断言 `SSL_CTX`/`SSL` 释放；同一负例在 `-fsanitize=address,undefined` 下运行报错数 = 0；源码审查签名路径每个 PKCS#11 调用逐条判断 `CK_RV`（检查覆盖率 100%）。
 12. 安全审计项（涉及网络/认证必填）：列出 6 类条目 + mTLS/TLS 1.2+ 与证书访问控制条目及验证方式 — 验证方式：`docs/design/mtls-service.md` 设「安全审计清单」小节，逐条列出条目、验证方式与结论（6 类见「安全硬指标」），另列 mTLS 双向校验、TLS 1.2+ 最低版本、证书访问控制拒绝路径、IP 白名单拒绝、请求/响应无私钥、无 SSL/会话对象泄漏；evaluator 核对文档存在、条目齐全，并与验收项 2/4/5/6/7/10/11 一一对应；文中明确固定测试密钥仅测试用、签名委托 HSM、真机验证项清单。
-13. C 测试真实断言 + clang-tidy error 0 + ASan/UBSan 0 + 覆盖率 ≥ 80%（含 `-lssl -lcrypto -lpthread`）— 验证方式：`make unit KMS_TEST_STUB=1` / `make integration KMS_TEST_STUB=1` 退出码 0，断言失败即非零退出；`clang-tidy src/*.c -- -I tests/stub -DKMS_TEST_STUB` error 数 0；`-fsanitize=address,undefined` 运行报错数 0；`gcc --coverage -O0 -g -DKMS_TEST_STUB -I tests/stub ... -lssl -lcrypto -lpthread` 编译 + 运行 C 单测 + `gcov` 汇总 `src/sign_request.c` / `src/tls_transport.c` / `src/cert_acl.c` / `src/ip_acl.c` / `src/rest_server.c` 行覆盖率 ≥ 80%；夹具 `tests/fixtures/tls/` 仅测试用、不进入生产构建。
+13. C 测试真实断言 + clang-tidy error 0 + ASan/UBSan 0 + 覆盖率 ≥ 80%（含 `-lssl -lcrypto -lpthread`）— 验证方式：`make unit KMS_TEST_STUB=1` / `make integration KMS_TEST_STUB=1` 退出码 0，断言失败即非零退出；`clang-tidy src/*.c -- -I tests/stub -DKMS_TEST_STUB` error 数 0；`-fsanitize=address,undefined` 运行报错数 0；`gcc --coverage -O0 -g -DKMS_TEST_STUB -I tests/stub ... -lssl -lcrypto -lpthread` 编译 + 运行 C 单测 + `gcov` 汇总 `src/sign_request.c` / `src/tls_transport.c` / `src/cert_acl.c` / `src/ip_acl.c` / `src/rest_server.c` 行覆盖率 ≥ 80%；源夹具 `tests/fixtures/tls/`（`gen_tls_fixtures.sh` + `README.md`）仅测试用、不进入生产构建；运行时生成证书输出 `target/tls/`、不写 `tests/fixtures/tls/`、`target/` 不提交。
 
 ## 安全硬指标（必填）
 
@@ -220,3 +220,4 @@
 - 契约：已冻结
 - 冻结人：generator / 冻结时间：2026-11-30 / evaluator 签字：ses_independent_0_2（2026-11-30）
 - 验收：未开始
+- 追加重签字（SPRINT-TLS-FIXTURES-TARGET，2026-11-30，evaluator ses_independent_0_2）：仅测试夹具运行时产物路径 `tests/fixtures/tls` 生成证书 → `target/tls`，源夹具保留；不改变 mTLS/CKA/CK_RV/零化/PIN/审计/私钥不出 HSM/TLS1.2+ 任一安全语义。
