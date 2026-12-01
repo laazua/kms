@@ -1,11 +1,11 @@
 # 进度看板（阶段与 sprint 视图；状态源见 registry.md）
 
 ## 当前状态
-- 阶段：5 — 测试、审计与部署（S5.2 evaluator PASS，待人工确认阶段5门禁）
-- 当前 sprint：S5.2 — 审计、文档与构建收口（T5-01,T5-06~08）
+- 阶段：5 — 测试、审计与部署（S5.2 evaluator PASS，阶段 5 人工确认已通过）
+- 当前 sprint：S5.2 — 审计、文档与构建收口（T5-01,T5-06~08）[已完成，evaluation-5.2.md PASS]
 - 功能点：`registry.md`（注册源）/ `tasks.md`（视图）：todo 0 / doing 0 / done 41
-- 下一步：待人工确认阶段5门禁（人工确认前不得将阶段5标记完成）
-- 当前动作：ses_independent_0_2 独立验收 S5.2 PASS；已同步 registry/tasks/progress；待用户人工确认阶段 5
+- 下一步：无（阶段 0-5 功能点全部完成）
+- 当前动作：人工确认 2026-11-30 用户确认阶段 5 通过；已记录门禁结论
 
 ## Sprint 列表（阶段 0）
 - [x] 0.1 harness 目录、三角色、产物模板、AGENTS.md 唯一入口
