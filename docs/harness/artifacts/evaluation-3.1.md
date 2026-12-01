@@ -34,5 +34,5 @@
 - PASS
 - 修复建议：无；真机厂商库链接、S3.2 签名委托、真机性能与阶段 5 审计日志实体输出按契约列为环境验证项，本机不作 PASS/FAIL 条件。
 - 轮次：1/3
-- Git 提交：commit <提交后回填短hash> / feat(C3-01,C3-02): S3.1 CSR 解析与策略校验逐项验收 PASS
+- Git 提交：commit 5afb5b3 / feat(C3-01,C3-02): S3.1 CSR 解析与策略校验逐项验收 PASS
 - 说明：6 条验收项全部 PASS；安全硬指标（私钥不出 HSM、无签名、CKA/CK_RV/mTLS 不适用、内存锁定与零化、PIN 不硬编码、审计脱敏清单）全部满足；clang-tidy error 0、ASan/UBSan 报错 0、覆盖率合计 84.26% ≥ 80%、性能 0.128743 ms/次 < 1 ms。
