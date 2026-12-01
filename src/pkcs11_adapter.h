@@ -19,6 +19,11 @@
 #include KMS_PKCS11_VENDOR_HEADER
 #endif
 
+/* PKCS#11 v3.0 属性兼容：部分厂商 v2.x 头文件未定义 CKA_DISABLED */
+#ifndef CKA_DISABLED
+#define CKA_DISABLED ((CK_ATTRIBUTE_TYPE)0x00000230UL)
+#endif
+
 /* 厂商方言开关：编译期选择会话标志与 C_Initialize 兼容性策略 */
 #if defined(KMS_PKCS11_VENDOR_A)
 #define KMS_PKCS11_SESSION_FLAGS (CKF_SERIAL_SESSION | CKF_RW_SESSION)

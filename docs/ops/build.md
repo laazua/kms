@@ -82,3 +82,40 @@ make help
 ```
 
 预期：上述命令退出码均为 0（本机 stub 口径）。真实 HSM/SoftHSM 真机行为为**环境验证项/未在本机验收**。
+
+## 7. 常见构建问题
+
+### 7.1 `pkcs11.h：没有那个文件或目录`
+
+原因：默认 `make build` 走生产 PKCS#11 口径，未设置 `PKCS11_INC` 或该目录下没有 `pkcs11.h`。
+
+处理：
+1. 本机无厂商库时用 stub 口径：`make clean && make build KMS_TEST_STUB=1`。
+2. 生产/SoftHSM 口径先定位头文件：`dnf provides '*/pkcs11.h'`（或发行版等价命令），安装提供标准 PKCS#11 头的包后设置 `PKCS11_INC`。
+3. SoftHSM 常见情况：`softhsm` 包可能只含库（如 `/usr/lib64/softhsm/libsofthsm2.so`），不含 `pkcs11.h`；需另装头文件包。Rocky/Fedora 可选：
+
+| 包 | `PKCS11_INC` 示例 |
+|---|---|
+| `p11-kit-devel` | `/usr/include/p11-kit-1/p11-kit` |
+| `nss-util-devel` | `/usr/include/nss3` |
+| `opencryptoki-devel` | `/usr/include/opencryptoki` |
+| `yubihsm-shell-devel` | `/usr/include/pkcs11` |
+
+安装后确认：`rpm -ql <包名> | grep pkcs11.h`。
+
+### 7.2 `CKA_DISABLED` 未声明
+
+原因：部分 PKCS#11 v2.x 头文件未定义 v3.0 属性 `CKA_DISABLED`。
+
+处理：`src/pkcs11_adapter.h` 已包含兼容兜底（仅在未定义时定义 `CKA_DISABLED=0x00000230UL`）。若仍报错，确认构建包含的是仓库当前 `src/pkcs11_adapter.h`，且 `PKCS11_INC` 指向的头文件未以冲突方式定义该宏。
+
+### 7.3 构建命令示例（SoftHSM + p11-kit 头）
+
+```sh
+sudo dnf install -y softhsm p11-kit-devel
+make clean && make build \
+  PKCS11_INC=/usr/include/p11-kit-1/p11-kit \
+  PKCS11_LIB=/usr/lib64/softhsm/libsofthsm2.so
+```
+
+构建仅生成 `target/*.o`；测试/验收用 `make test KMS_TEST_STUB=1`、`make acceptance KMS_TEST_STUB=1`。真实 HSM 行为为**环境验证项/未在本机验收**。

@@ -22,6 +22,7 @@
 1. 安装构建依赖：`gcc`（或 `clang`）、`make`、`pkg-config`、OpenSSL 开发包（提供 `libcrypto`/`libssl`）。
 2. 验证：`pkg-config --modversion libcrypto` 有输出；`openssl version` 可执行。
 3. 获取代码后在仓库根目录执行：`make help`（退出码 0）。
+4. 构建报错排查（缺 `pkcs11.h`、`CKA_DISABLED` 未声明等）见 `docs/ops/build.md` 第 7 节。
 
 **真实 HSM/生产需现场确认（环境验证项）**
 - 安装厂商 PKCS#11 运行时库与头文件；记录版本；确认与 OS/固件兼容。
