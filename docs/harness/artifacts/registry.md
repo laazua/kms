@@ -30,9 +30,9 @@
 | C3-03 | 终端证书签发 | 3 | done | 产物 src/cert_issuer.c |
 | C3-04 | 子 CA 证书签发 | 3 | done | 产物 src/cert_issuer.c |
 | C3-05 | OpenSSL 委托签名 | 3 | done | 产物 src/openssl_p11_signer.c |
-| C3-06 | CRL 生成与签名 | 3 | todo | — |
-| C3-07 | OCSP 接口预留 | 3 | todo | — |
-| C3-08 | 证书链验证 | 3 | todo | — |
+| C3-06 | CRL 生成与签名 | 3 | done | 产物 src/crl_issuer.c |
+| C3-07 | OCSP 接口预留 | 3 | done | 产物 src/ocsp_sign.h |
+| C3-08 | 证书链验证 | 3 | done | 产物 src/cert_chain.c |
 | R4-01 | 签名接口请求/响应 | 4 | todo | — |
 | R4-02 | mTLS 与访问控制 | 4 | todo | — |
 | R4-03 | IP 白名单与网络区 | 4 | todo | — |

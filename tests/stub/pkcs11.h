@@ -143,6 +143,10 @@ EVP_PKEY* kms_stub_get_test_pubkey(void);
 void kms_stub_enable_real_sign(int enable);
 /* 仅测试用：返回 C_Sign 因绑定密钥禁用/失效而拒绝的次数 */
 size_t kms_stub_sign_reject_count(void);
+/* 仅测试用：返回产生签名的 C_Sign 调用次数（长度探测不计入） */
+size_t kms_stub_sign_input_count(void);
+/* 仅测试用：逐次记录 C_Sign 的会话/待签数据长度/输出签名长度（格式 sess=<n>,in=<n>,out=<n>，不记原文与签名位串） */
+size_t kms_stub_sign_input_log(char* out, size_t cap);
 /* 仅测试用：导出 C_SetAttributeValue 的参数记录（格式 h=<句柄>,t=<属性>,v=<值>） */
 size_t kms_stub_setattr_log(char* out, size_t cap);
 void kms_stub_inject(CK_RV initialize_rv, CK_RV login_rv, CK_RV open_rv, CK_RV close_rv, CK_RV finalize_rv);

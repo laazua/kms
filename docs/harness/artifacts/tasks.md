@@ -6,11 +6,6 @@
 
 ## todo（未实现）
 
-### 阶段 3：CA 签发、CRL 与策略校验
-- C3-06 CRL 生成 + HSM 保护密钥签名 — 验收：CRL 验签通过
-- C3-07 OCSP 响应签名接口预留 — 验收：接口签名定义存在
-- C3-08 证书链验证 — 验收：根→子→终端链可验证
-
 ### 阶段 4：远程 mTLS 服务与客户端
 - R4-01 签名接口：请求含数据/摘要+密钥标识+模板参数，返回签名/证书，不含私钥 — 验收：请求/响应字段检查
 - R4-02 双向 TLS（mTLS）+ 基于证书访问控制，TLS 1.2+ — 验收：无客户端证书请求被拒绝
@@ -62,3 +57,6 @@
 - C3-03 用 HSM 子 CA 私钥签发终端证书 — 证据：产物 src/cert_issuer.c
 - C3-04 签发子 CA 证书：CA:TRUE/FALSE、KeyUsage、CRLDistributionPoints — 证据：产物 src/cert_issuer.c
 - C3-05 OpenSSL ENGINE/provider 委托签名，不自行解析证书结构 — 证据：产物 src/openssl_p11_signer.c
+- C3-06 CRL 生成 + HSM 保护密钥签名 — 证据：产物 src/crl_issuer.c
+- C3-07 OCSP 响应签名接口预留 — 证据：产物 src/ocsp_sign.h
+- C3-08 证书链验证 — 证据：产物 src/cert_chain.c

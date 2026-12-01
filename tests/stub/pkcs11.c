@@ -28,6 +28,7 @@
 #define STUB_RV_AT_COUNT 8u
 #define STUB_MAX_BINDINGS 8u
 #define STUB_SETATTR_LOG_CAP 2048u
+#define STUB_SIGN_INPUT_LOG_CAP 2048u
 
 typedef struct StubObject
 {
@@ -97,6 +98,8 @@ static CK_OBJECT_CLASS s_find_class = 0UL;
 
 static char s_log[STUB_LOG_CAP];
 static char s_setattr_log[STUB_SETATTR_LOG_CAP];
+static char s_sign_input_log[STUB_SIGN_INPUT_LOG_CAP];
+static size_t s_sign_input_count = 0u;
 
 /* 按调用点注入：fn 的第 nth 次调用返回 rv */
 typedef struct StubRvAt
@@ -182,6 +185,25 @@ static void stub_log_call(const char* name)
         memcpy(s_log + used, name, len);
         s_log[used + len] = '\0';
     }
+}
+
+/* 调用方须持有 s_lock：只记会话/长度，不记录待签原文与签名位串 */
+static void stub_log_sign_input(CK_SESSION_HANDLE session, CK_ULONG in_len, CK_ULONG out_len)
+{
+    char buf[96];
+    size_t used = strlen(s_sign_input_log);
+    (void)snprintf(buf, sizeof(buf), "sess=%lu,in=%lu,out=%lu", session, in_len, out_len);
+    size_t len = strlen(buf);
+    if (used + len + 2u < sizeof(s_sign_input_log))
+    {
+        if (used > 0u)
+        {
+            s_sign_input_log[used++] = ';';
+        }
+        memcpy(s_sign_input_log + used, buf, len);
+        s_sign_input_log[used + len] = '\0';
+    }
+    ++s_sign_input_count;
 }
 
 /* 调用方须持有 s_lock */
@@ -420,6 +442,8 @@ void kms_stub_reset(void)
     s_find_class = 0UL;
     s_log[0] = '\0';
     s_setattr_log[0] = '\0';
+    s_sign_input_log[0] = '\0';
+    s_sign_input_count = 0u;
     memset(s_rv_at, 0, sizeof(s_rv_at));
     memset(s_bindings, 0, sizeof(s_bindings));
     s_sign_reject_count = 0u;
@@ -527,6 +551,28 @@ size_t kms_stub_sign_reject_count(void)
     size_t count = s_sign_reject_count;
     pthread_mutex_unlock(&s_lock);
     return count;
+}
+
+size_t kms_stub_sign_input_count(void)
+{
+    pthread_mutex_lock(&s_lock);
+    size_t count = s_sign_input_count;
+    pthread_mutex_unlock(&s_lock);
+    return count;
+}
+
+size_t kms_stub_sign_input_log(char* out, size_t cap)
+{
+    pthread_mutex_lock(&s_lock);
+    size_t len = strlen(s_sign_input_log);
+    if (cap > 0u)
+    {
+        size_t copied = len < cap - 1u ? len : cap - 1u;
+        memcpy(out, s_sign_input_log, copied);
+        out[copied] = '\0';
+    }
+    pthread_mutex_unlock(&s_lock);
+    return len;
 }
 
 size_t kms_stub_setattr_log(char* out, size_t cap)
@@ -993,6 +1039,10 @@ CK_RV C_Sign(CK_SESSION_HANDLE session, CK_BYTE_PTR p_data, CK_ULONG data_len, C
             memcpy(p_signature, s_sign_bytes, s_sign_len);
             *p_signature_len = (CK_ULONG)s_sign_len;
         }
+    }
+    if (rv == CKR_OK && p_signature != NULL && p_signature_len != NULL)
+    {
+        stub_log_sign_input(session, data_len, *p_signature_len);
     }
     pthread_mutex_unlock(&s_lock);
     return rv;
