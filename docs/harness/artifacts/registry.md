@@ -36,9 +36,9 @@
 | R4-01 | 签名接口请求/响应 | 4 | done | 产物 src/sign_request.c |
 | R4-02 | mTLS 与访问控制 | 4 | done | 产物 src/tls_transport.c |
 | R4-03 | IP 白名单与网络区 | 4 | done | 产物 src/ip_acl.c |
-| R4-04 | 多实例与故障转移 | 4 | todo | — |
-| R4-05 | 运维接口与审计 | 4 | todo | — |
-| R4-06 | 配置项集中管理 | 4 | todo | — |
+| R4-04 | 多实例与故障转移 | 4 | done | 产物 src/cluster.c |
+| R4-05 | 运维接口与审计 | 4 | done | 产物 src/ops_endpoints.c |
+| R4-06 | 配置项集中管理 | 4 | done | 产物 src/server_config.c |
 | T5-01 | SoftHSM 与真实 HSM 差异 | 5 | todo | — |
 | T5-02 | 单元测试 | 5 | todo | — |
 | T5-03 | 集成测试 | 5 | todo | — |

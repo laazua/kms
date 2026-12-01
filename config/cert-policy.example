@@ -1,0 +1,15 @@
+# config/cert-policy.example — 证书策略文件样例（R4-06；复用 kms_policy_load 口径；键值式 # 注释；无私钥/无 PIN）
+# cert.policy.file 指向本文件。仅公开策略；不含私钥。
+
+# Subject 允许列表（缺省不限制）
+subject.allowed_cn=localhost
+# SAN：允许类型 + DNS 后缀/IP
+san.allowed_types=DNS,IP
+san.allowed_dns_suffix=localhost
+san.allowed_ip=127.0.0.1
+# KeyUsage：必需位 + 禁止位
+ku.required=digitalSignature
+ku.forbidden=keyEncipherment
+# BasicConstraints：CA + pathLen 上限
+bc.ca_allowed=false
+bc.pathlen_max=0

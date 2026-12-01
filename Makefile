@@ -17,7 +17,7 @@ LDLIBS += $(PKCS11_LIB)
 endif
 
 SRC := $(wildcard src/*.c)
-OBJ := $(patsubst src/%.c,build/%.o,$(SRC))
+OBJ := $(patsubst src/%.c,target/%.o,$(SRC))
 
 .PHONY: all build test unit integration regression check clean help
 
@@ -25,8 +25,8 @@ all: check test
 
 build: $(OBJ)
 
-build/%.o: src/%.c
-	@mkdir -p build
+target/%.o: src/%.c
+	@mkdir -p target
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
 test:
@@ -49,7 +49,7 @@ check:
 	@sh docs/harness/checks/evaluation-check.sh
 
 clean:
-	@rm -rf build
+	@rm -rf target
 
 help:
 	@printf '%s\n' \

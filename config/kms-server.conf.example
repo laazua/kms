@@ -1,6 +1,12 @@
-# config/kms-server.conf.example — KMS 远程 mTLS 服务配置样例（R4-01~03 / S4.1）
+# config/kms-server.conf.example — KMS 远程 mTLS 服务配置样例（S4.1 + S4.2 R4-06 配置集中管理）
 # 独立网络区部署；本文件不含任何 PIN/口令字面量，PIN 只以环境变量名出现。
 # PIN 来源口径复用阶段 2 pin_provider：环境变量 / 受控文件 / 外部代理注入，绝不硬编码。
+
+# ---- HSM（R4-06；生产 PKCS11_INC/PKCS11_LIB 对应厂商库；本机无厂商库列环境验证项，不影响 stub 可测）----
+pkcs11.lib=/opt/hsm/lib/libkms_pkcs11.so   # HSM 库路径 pkcs11.lib（生产指厂商动态库；样例非空占位）
+pkcs11.token_label=kms-token               # 令牌标签 pkcs11.token_label
+key.label=signing-key                      # 密钥标签 key.label（kms_key_find_by_label）
+cert.policy.file=config/cert-policy.example  # 证书策略文件 cert.policy.file（kms_policy_load）
 
 # ---- 独立网络区（R4-03）----
 listen_addr=127.0.0.1          # 独立网络区绑定地址；生产改为该网络区内网地址
@@ -17,7 +23,9 @@ tls.min_version=1.2            # 最低 TLS 1.2；TLS 1.3 自动支持；禁用�
 acl.file=config/acl.example        # 客户端证书 CN → 操作/密钥标识白名单
 ip_acl.file=config/ip_acl.example  # 源 IP/网段白名单
 
-# ---- PIN（仅环境变量名，无任何口令字面量）----
-# PIN 不在本文件出现；运行时从环境变量读取，或用 pin_provider 的受控文件/外部代理注入。
-pin.env=KMS_PIN                 # PIN 来源环境变量名（值由部署环境注入，本文件不含口令）
-# 可选：pin.source=env|file|agent（沿用阶段 2 pin_provider 口径）
+# ---- PIN（R4-06；仅来源 + 环境变量名/受控文件路径，无任何口令字面量）----
+# PIN 本身绝不入配置；只经 pin_provider（环境变量 / 受控文件 / 外部代理）运行时取得。
+pin.source=env                  # PIN 获取方式：env | file（AGENT 经 API 注入，不经配置文件）
+pin.env=KMS_PIN                 # pin.source=env 时：PIN 来源环境变量名（值由部署环境注入，本文件不含口令）
+pin.file=/etc/kms/pin           # pin.source=file 时：受控文件路径（非口令内容；文件权限 0600 root）
+# 无 pin= / pin.value= / password= / secret= 等含口令键；未知键被拒。

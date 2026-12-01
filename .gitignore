@@ -1,3 +1,4 @@
 *.c.gcov
 *.h.gcov
-build/
+*.gcno
+target/

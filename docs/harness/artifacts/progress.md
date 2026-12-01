@@ -1,11 +1,11 @@
 # 进度看板（阶段与 sprint 视图；状态源见 registry.md）
 
 ## 当前状态
-- 阶段：3 — CA 签发、CRL 与策略校验（已完成）
-- 当前 sprint：阶段 3 完成，待 planner 细化阶段 4
-- 功能点：`registry.md`（注册源）/ `tasks.md`（视图）：todo 14 / doing 0 / done 27
-- 下一步：等待用户指示进入阶段 4（远程 mTLS 服务与客户端示例，门禁 evaluator PASS）
-- 当前动作：S3.1/S3.2/S3.3 均验收 PASS，C3-01~08 全部 done 并已按新规 git 提交
+- 阶段：4 — 远程 mTLS 服务与客户端示例（S4.1/S4.2 已验收）
+- 当前 sprint：S4.2 — 安全与运维（R4-04~06）已完成 evaluator PASS
+- 功能点：`registry.md`（注册源）/ `tasks.md`（视图）：todo 8 / doing 0 / done 33
+- 下一步：主 Agent 启动阶段 5 planner（S5 测试、审计与部署，T5-01~08）
+- 当前动作：evaluator ses_independent_0_2 独立验收 S4.2（R4-04~06）PASS；已更新 registry/tasks/progress/evaluation-4.2.md，并按规则提交
 
 ## Sprint 列表（阶段 0）
 - [x] 0.1 harness 目录、三角色、产物模板、AGENTS.md 唯一入口
@@ -21,7 +21,8 @@
 - S3.1 CSR 解析+策略校验：C3-01~02（PKCS#10 CSR 解析、Subject/SAN/KeyUsage/BasicConstraints 策略校验，违规 CSR 拒绝）— 门禁 evaluator PASS，须附安全审计项；规格见 `spec-3.md`；generator 已领任务（doing） [已完成，evaluation-3.1.md 6/6 PASS，commit 5afb5b3]
 - S3.2 终端/子 CA 签发+OpenSSL 委托签名：C3-03~05（HSM 子 CA 私钥签发终端证书、子 CA 扩展 CA:TRUE/FALSE + KeyUsage + CRLDistributionPoints、OpenSSL ENGINE/provider 委托签名不自行解析证书结构）— 门禁 evaluator PASS，须附安全审计项；规格见 `spec-3.md` [已完成，evaluation-3.2.md 10/10 PASS，commit 06d3469]
 - S3.3 CRL+OCSP 预留+证书链验证：C3-06~08（CRL 生成并由 HSM 保护密钥签名验签通过、OCSP 响应签名接口预留、根→子→终端链可验证）— 门禁 evaluator PASS，须附安全审计项；规格见 `spec-3.md` [已完成，evaluation-3.3.md 11/11 PASS，commit f6eb304]
-- S4 远程 mTLS 服务：R4-01~06（建议 2 个 sprint：服务与接口 / 安全与运维）
+- S4.1 远程签名服务与接口：R4-01~03（R4-01 签名接口：请求含数据/摘要+密钥标识+模板参数、返回签名/证书且不含私钥；R4-02 mTLS 双向证书校验+基于证书访问控制、TLS 1.2+；R4-03 源 IP/网段白名单+独立网络区配置）— 门禁 evaluator PASS，须附安全审计项；规格见 `spec-4.md` [已完成，evaluation-4.1.md 3/3 PASS]
+- S4.2 安全与运维：R4-04~06（R4-04 多实例/故障转移+客户端超时/重试/故障转移；R4-05 运维接口：健康检查/HSM 会话状态/密钥元数据列表/脱敏审计日志；R4-06 配置集中管理：HSM 库路径/令牌标签/密钥标签/证书策略文件/mTLS 证书路径）— 门禁 evaluator PASS，须附安全审计项；规格见 `spec-4.md` [已完成，evaluation-4.2.md 3/3 PASS]
 - S5 测试、审计与部署：T5-01~08（建议 2 个 sprint：测试与验收 / 文档与构建）
 
 ## 测试
@@ -29,7 +30,7 @@
 - unit：结构完整性 + 闭环产物；integration：产物链 + 状态流转 + 证据/轮次拒绝；regression：既有行为与门禁
 
 ## 阻塞
-- 无（阶段 3 已完成；阶段 4 待用户指示启动）
+- 无
 
 ## 更新规则
 每轮迭代结束由 generator 同步 registry.md / tasks.md / 本文件；状态变更需注明时间。

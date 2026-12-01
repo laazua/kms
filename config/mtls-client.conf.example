@@ -1,0 +1,17 @@
+# config/mtls-client.conf.example — KMS mTLS 客户端配置样例（R4-04/R4-06）
+# 固定键：targets / tls.ca / tls.crt / tls.key / timeout_ms / max_retries / failover；# 注释；无 PIN 字面量；TLS 1.2+。
+# 多实例：targets=host1:port,host2:port（逗号分隔，1..8；顺序即优先级；故障转移仍完整 mTLS + cert_acl + ip_acl）。
+
+# 多实例列表（value 类型；非密钥；loopback 多端口；生产为各实例独立 mTLS 地址）
+targets=127.0.0.1:8443,127.0.0.1:8444
+
+# 客户端 mTLS 证书路径（客户端私钥仅由调用方提供路径供 OpenSSL 加载、不输出、不进审计）
+tls.ca=/etc/kms/tls/ca.crt
+tls.crt=/etc/kms/tls/client.crt
+tls.key=/etc/kms/tls/client.key
+
+# 客户端超时/重试/故障转移（KmsMtlsRetryPolicy；TLS 最低版本恒为 TLS1_2_VERSION，不可降级）
+timeout_ms=1000      # 单次连接 + SSL_connect + 读写超时 ms，>0
+max_retries=2        # 每目标重试次数，>=0
+failover=1           # 1 故障转移下一健康目标，0 仅当前目标重试
+# 无 PIN / 口令字面量。
