@@ -12,8 +12,9 @@
 - 每完成一个功能点（状态转 done）必须 git 提交，提交信息含功能点 ID；未提交不算闭环。
 
 ## 1. 当前状态
-- 阶段：0 — harness 系统（交付后必须人工确认，确认前不得进入阶段 1）。
-- 路线：见 `docs/kms-init.md` 第六节；阶段 0 完成后按 `docs/harness/process.md` 推进。
+- 阶段：0-6 已完成；阶段 6 人工确认 2026-12-02 用户确认通过。
+- 功能点：`registry.md`（源）/`tasks.md`（视图）todo 0 / doing 0 / done 49；看板见 `progress.md`。
+- 路线：`docs/kms-init.md` 第六节 + 阶段 6（spec-6）已按 `docs/harness/process.md` 推进闭环。
 
 ## 2. Harness 入口
 1. 总览：`docs/harness/README.md`
@@ -42,6 +43,7 @@
 | 3 | CA 签发、CRL、策略校验 | evaluator PASS |
 | 4 | 远程 mTLS 服务与客户端示例 | evaluator PASS |
 | 5 | 测试、审计清单、部署文档 | 人工确认 |
+| 6 | 前置接口服务：CA 签发/吊销 + 远程 mTLS 签名 + 证书管理 | evaluator PASS + 人工确认 |
 
 ## 5. 操作入口（唯一：根目录 Makefile）
 - 结构自检：`make check`
@@ -49,6 +51,9 @@
 - 单元：`make unit`
 - 集成：`make integration`
 - 回归：`make regression`
+- 验收：`make acceptance`
+- 构建：`make build` / `make client`
+- 清理：`make clean`
 
 ## 6. 功能点状态流转（registry.md 为源）
 1. 开工：把任务从 `todo` 移到 `doing`，并注明当前动作。
@@ -65,5 +70,5 @@
 
 ## 7. 代码与构建约定
 - 所有具体代码实现放在根目录 `src/`（阶段 1 起的 C 源码 / 头文件 / 构建配置）。
-- 项目操作的唯一入口是根目录 `Makefile`：`make check` / `make test` / `make unit` / `make integration` / `make regression` / `make build` / `make clean` / `make help`。
+- 项目操作的唯一入口是根目录 `Makefile`：`make check` / `make test` / `make unit` / `make integration` / `make regression` / `make acceptance` / `make build` / `make client` / `make clean` / `make help`。
 - 不要直接调用 `tests/run.sh` 或 `docs/harness/checks/*.sh`，它们只是 Makefile 调用的内部脚本。

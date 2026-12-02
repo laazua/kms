@@ -1,14 +1,24 @@
 # kms
 
-基于 PKCS#11 的 HSM/KMS 最小生产级实现（C）。私钥在 HSM 内生成/存储/使用，不导出；签名/解密通过 PKCS#11 委托 HSM；支持 CA 签发（CSR→策略校验→签发/CRL/链验证）、远程 mTLS 签名服务、访问控制、审计与运维接口。
+基于 PKCS#11 的 HSM/KMS 最小生产级实现（C）。私钥在 HSM 内生成/存储/使用，不导出；签名/解密通过 PKCS#11 委托 HSM。支持 CA 签发（CSR→策略校验→签发/CRL）、远程 mTLS 签名服务、证书注册/查询/吊销/CRL 发布、访问控制、审计与运维接口。
+
+## 当前状态
+
+- 阶段 0-6 已完成，阶段 6 人工确认 2026-12-02 用户确认通过。
+- 功能点：`todo 0 / doing 0 / done 49`（`docs/harness/artifacts/registry.md`）。
+- 主要能力：PKCS#11 适配与会话池、密钥生命周期与轮转、CSR/策略/签发/CRL/链验证、mTLS 签名服务与客户端、证书注册表（JSONL）、证书查询/吊销/CRL 发布、运维与审计、验收脚本。
+- 验证口径：本机主要为 `KMS_TEST_STUB=1`；真实 HSM/SoftHSM 真机行为、厂商 PKCS#11 联调为环境验证项，未声称真机已验收。
 
 ## 文档
 
 - [项目初始化](./docs/kms-init.md)
 - [Harness 使用文档](./docs/harness-usage.md)
+- [架构与设计](./docs/design/architecture.md)
+- [前置接口服务设计](./docs/design/front-service.md)
 - [构建说明](./docs/ops/build.md)
 - [部署文档](./docs/ops/deployment.md)
 - [运维文档](./docs/ops/operations.md)
+- [安全审计清单](./docs/security/audit-checklist.md)
 
 ## 构建依赖
 

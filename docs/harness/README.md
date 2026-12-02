@@ -23,7 +23,7 @@
 1. 读根目录 `AGENTS.md` → 本文件 → `process.md`。
 2. 当前阶段与下一步只看 `artifacts/progress.md`。
 3. 按角色提示词工作；代码实现放 `src/`，所有操作通过根目录 `Makefile`（`make check` / `make test`），测试材料在 `tests/`。
-4. 阶段 0 完成后停下，等待人工确认再进入 `docs/kms-init.md` 的阶段 1。
+4. 阶段 0-6 已按门禁完成并记录人工确认；后续新需求按 `process.md` 新增 spec/sprint，在 `registry.md` 注册功能点后进入闭环。
 
 ## 裁剪说明（相对参考文章）
 - 不引入 Claude Agent SDK / 外部编排：本仓库由 AI Agent 直接按文件驱动，省 token 与依赖。
