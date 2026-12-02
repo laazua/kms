@@ -2237,7 +2237,9 @@ int kms_sign_request_handle_ctx(const KmsSignDispatchCtx* ctx, const KmsSignRequ
         {
             result = (sign_rc == KMS_SIGNER_ERR_PKCS11 || sign_rc == KMS_SIGNER_ERR_BUF) ? KMS_SIGN_REQ_ERR_PKCS11
                                                                                          : KMS_SIGN_REQ_ERR_SIGN;
-            set_err(err, err_cap, "签名失败");
+            char tmp[128];
+            (void)snprintf(tmp, sizeof(tmp), "签名失败(sign_rc=%d)", sign_rc);
+            set_err(err, err_cap, tmp);
         }
         (void)kms_mem_unlock_zero(sig, KMS_SIG_CAP);
         free(sig);

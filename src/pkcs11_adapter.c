@@ -6,7 +6,6 @@
  */
 #include "pkcs11_adapter.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -80,7 +79,6 @@ int kms_pkcs11_resolve_slot_by_token_label(const char* token_label)
         if (strcmp(label, token_label) == 0)
         {
             s_slot_id = slots[i];
-            fprintf(stderr, "kms_pkcs11: 使用 token '%s' slot=%lu\n", label, (unsigned long)s_slot_id);
             found = 1;
             break;
         }
@@ -159,12 +157,7 @@ int kms_pkcs11_login(CK_SESSION_HANDLE session, const unsigned char* pin, size_t
         return KMS_ERR_INVALID_ARG;
     }
     CK_RV rv = C_Login(session, KMS_PKCS11_LOGIN_USER_TYPE, (CK_BYTE_PTR)pin, (CK_ULONG)pin_len);
-    if (rv != CKR_OK)
-    {
-        fprintf(stderr, "kms_pkcs11_login: C_Login CK_RV=0x%lx\n", (unsigned long)rv);
-        return KMS_ERR_PKCS11;
-    }
-    return 0;
+    return rv == CKR_OK ? 0 : KMS_ERR_PKCS11;
 }
 
 int kms_pkcs11_read_pin_env(const char* env_name, char* buf, size_t buf_cap, size_t* out_len)

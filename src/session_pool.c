@@ -11,7 +11,6 @@
 #include "session_pool.h"
 
 #include <pthread.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -160,10 +159,8 @@ int kms_pool_acquire(CK_SESSION_HANDLE* out_session)
     struct timespec end;
     (void)clock_gettime(CLOCK_MONOTONIC, &start);
     CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
-    int orc = kms_pkcs11_open_session(&session);
-    if (orc != 0)
+    if (kms_pkcs11_open_session(&session) != 0)
     {
-        fprintf(stderr, "kms_pool_acquire: C_OpenSession 失败 rc=%d\n", orc);
         kms_pkcs11_zeroize(pin_copy, sizeof(pin_copy));
         pool_release_reservation();
         return KMS_ERR_POOL_FAIL;
@@ -178,10 +175,8 @@ int kms_pool_acquire(CK_SESSION_HANDLE* out_session)
         return KMS_ERR_POOL_TIMEOUT;
     }
 
-    int lrc = kms_pkcs11_login(session, (const unsigned char*)pin_copy, pin_len);
-    if (lrc != 0)
+    if (kms_pkcs11_login(session, (const unsigned char*)pin_copy, pin_len) != 0)
     {
-        fprintf(stderr, "kms_pool_acquire: C_Login 失败 rc=%d\n", lrc);
         (void)kms_pkcs11_close_session(session);
         kms_pkcs11_zeroize(pin_copy, sizeof(pin_copy));
         pool_release_reservation();

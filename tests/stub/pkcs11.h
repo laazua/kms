@@ -43,6 +43,8 @@ typedef CK_BYTE* CK_BYTE_PTR;
 #define CKR_BUFFER_TOO_SMALL ((CK_RV)9UL)
 #define CKR_KEY_HANDLE_INVALID ((CK_RV)10UL)
 #define CKR_TEMPLATE_INCOMPLETE ((CK_RV)11UL)
+#define CKR_MECHANISM_INVALID ((CK_RV)0x70UL)
+#define CKR_KEY_TYPE_INCONSISTENT ((CK_RV)0x63UL)
 
 #define CK_INVALID_HANDLE ((CK_SESSION_HANDLE)0UL)
 #define CK_INVALID_OBJECT_HANDLE ((CK_OBJECT_HANDLE)0UL)
@@ -153,8 +155,10 @@ CK_RV C_GetAttributeValue(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object, CK
 CK_RV C_SetAttributeValue(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object, CK_ATTRIBUTE_PTR p_template,
                           CK_ULONG count);
 CK_RV C_DestroyObject(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object);
+CK_RV C_SignInit(CK_SESSION_HANDLE session, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey);
 CK_RV C_Sign(CK_SESSION_HANDLE session, CK_BYTE_PTR p_data, CK_ULONG data_len, CK_BYTE_PTR p_signature,
              CK_ULONG_PTR p_signature_len);
+CK_RV C_DecryptInit(CK_SESSION_HANDLE session, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey);
 CK_RV C_Decrypt(CK_SESSION_HANDLE session, CK_BYTE_PTR p_encrypted, CK_ULONG encrypted_len, CK_BYTE_PTR p_data,
                 CK_ULONG_PTR p_data_len);
 CK_RV C_FindObjectsInit(CK_SESSION_HANDLE session, CK_ATTRIBUTE_PTR p_template, CK_ULONG count);

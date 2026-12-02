@@ -56,6 +56,14 @@ static int key_load_meta(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE private_key
                              {CKA_LABEL, label, (CK_ULONG)(sizeof(label) - 1u)},
                              {CKA_DISABLED, &disabled, sizeof(disabled)}};
     CK_RV rv = C_GetAttributeValue(session, private_key, attrs, 3u);
+    if (rv == CKR_ATTRIBUTE_TYPE_INVALID)
+    {
+        /* SoftHSM 等 v2.x 可能不支持 CKA_DISABLED，降级为不读取该属性 */
+        disabled = CK_FALSE;
+        CK_ATTRIBUTE attrs2[2] = {{CKA_KEY_TYPE, &key_type, sizeof(key_type)},
+                                  {CKA_LABEL, label, (CK_ULONG)(sizeof(label) - 1u)}};
+        rv = C_GetAttributeValue(session, private_key, attrs2, 2u);
+    }
     if (rv == CKR_OBJECT_HANDLE_INVALID || rv == CKR_KEY_HANDLE_INVALID)
     {
         return KMS_KEY_LOAD_NOT_FOUND;
@@ -103,8 +111,35 @@ static int key_load_meta(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE private_key
     }
 
     CK_OBJECT_HANDLE public_key = candidates[0];
+    CK_ATTRIBUTE_TYPE pub_val_type = CKA_VALUE;
     CK_ATTRIBUTE len_attr = {CKA_VALUE, NULL, 0u};
     rv = C_GetAttributeValue(session, public_key, &len_attr, 1u);
+    if (rv == CKR_ATTRIBUTE_TYPE_INVALID)
+    {
+        /* 真实 HSM 的 RSA/EC 公钥通常无 CKA_VALUE，按密钥类型回退 */
+        if (out_meta->key_type == CKK_RSA)
+        {
+            pub_val_type = CKA_MODULUS;
+        }
+        else if (out_meta->key_type == CKK_EC)
+        {
+            pub_val_type = CKA_EC_POINT;
+        }
+#ifdef CKK_ECDSA
+        else if (out_meta->key_type == CKK_ECDSA)
+        {
+            pub_val_type = CKA_EC_POINT;
+        }
+#endif
+        else
+        {
+            return KMS_KEY_LOAD_PKCS11;
+        }
+        len_attr.type = pub_val_type;
+        len_attr.pValue = NULL;
+        len_attr.ulValueLen = 0u;
+        rv = C_GetAttributeValue(session, public_key, &len_attr, 1u);
+    }
     if (rv != CKR_OK)
     {
         return KMS_KEY_LOAD_PKCS11;
@@ -119,7 +154,7 @@ static int key_load_meta(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE private_key
     {
         return KMS_KEY_LOAD_PKCS11;
     }
-    CK_ATTRIBUTE value_attr = {CKA_VALUE, public_bytes, (CK_ULONG)public_len};
+    CK_ATTRIBUTE value_attr = {pub_val_type, public_bytes, (CK_ULONG)public_len};
     rv = C_GetAttributeValue(session, public_key, &value_attr, 1u);
     if (rv != CKR_OK)
     {

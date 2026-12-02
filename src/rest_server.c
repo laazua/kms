@@ -326,6 +326,9 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
     int audit_active = 0;
     char peer_cn[257];
     int rc;
+    int tls_established = 0;
+    int responded = 0;
+    int err_frame_rc = 0; /* 非零时用于错误帧的对外错误码（如 ACL 拒绝） */
     peer_cn[0] = '\0';
 
     memset(&audit, 0, sizeof(audit));
@@ -347,6 +350,7 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
     {
         goto fail;
     }
+    tls_established = 1;
 
     /* ---- 2. 源 IP 校验 ---- */
     {
@@ -356,12 +360,14 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         if (irc != KMS_IP_ACL_OK)
         {
             rc = KMS_IP_ACL_ERR_DENIED;
+            err_frame_rc = KMS_SIGN_REQ_ERR_DENIED;
             goto fail;
         }
         int check = kms_ip_acl_check(&ip_acl, src_ip);
         if (check != KMS_IP_ACL_OK)
         {
             rc = KMS_IP_ACL_ERR_DENIED;
+            err_frame_rc = KMS_SIGN_REQ_ERR_DENIED;
             set_err(err, err_cap, "源 IP 不在白名单");
             goto fail;
         }
@@ -419,12 +425,14 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         if (arc != KMS_ACL_OK)
         {
             rc = KMS_ACL_ERR_DENIED;
+            err_frame_rc = KMS_SIGN_REQ_ERR_DENIED;
             goto fail;
         }
         int tls_rc = kms_tls_peer_cert(ssl, &peer);
         if (tls_rc != KMS_TLS_OK || peer == NULL)
         {
             rc = KMS_ACL_ERR_DENIED;
+            err_frame_rc = KMS_SIGN_REQ_ERR_DENIED;
             set_err(err, err_cap, "无客户端证书");
             goto fail;
         }
@@ -432,6 +440,7 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         if (auth != KMS_ACL_OK)
         {
             rc = KMS_ACL_ERR_DENIED;
+            err_frame_rc = KMS_SIGN_REQ_ERR_DENIED;
             set_err(err, err_cap, "证书访问控制拒绝");
             goto fail;
         }
@@ -730,8 +739,7 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
 
     if (rc != KMS_SIGN_REQ_OK)
     {
-        /* 发送错误响应（尽力） */
-        (void)emit_error_frame(ssl, rc, err);
+        /* 错误响应统一在 fail 处尽力发送 */
         goto fail;
     }
 
@@ -760,8 +768,14 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
     }
 
     rc = KMS_SIGN_REQ_OK;
+    responded = 1;
 
 fail:
+    /* TLS 已建立且尚未写回响应时，尽力发送错误帧，避免客户端只看到连接中断 */
+    if (tls_established && !responded && rc != KMS_SIGN_REQ_OK)
+    {
+        (void)emit_error_frame(ssl, err_frame_rc != 0 ? err_frame_rc : rc, err);
+    }
     if (session_held)
     {
         (void)kms_pool_release(session);

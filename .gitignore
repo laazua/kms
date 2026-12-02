@@ -2,3 +2,6 @@
 *.gcno
 *.gcda
 target/
+# 本地运行产物/配置（不入库）
+config/kms-server.conf
+data/

@@ -1005,6 +1005,21 @@ CK_RV C_DestroyObject(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object)
     return CKR_OBJECT_HANDLE_INVALID;
 }
 
+CK_RV C_SignInit(CK_SESSION_HANDLE session, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
+{
+    (void)pMechanism;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_SignInit");
+    /* 仅对真实存在的私钥对象建立绑定；测试用的伪句柄不绑定 */
+    StubObject* obj = stub_find_object(hKey);
+    if (obj != NULL && obj->object_class == CKO_PRIVATE_KEY)
+    {
+        stub_bind_locked(session, hKey);
+    }
+    pthread_mutex_unlock(&s_lock);
+    return CKR_OK;
+}
+
 CK_RV C_Sign(CK_SESSION_HANDLE session, CK_BYTE_PTR p_data, CK_ULONG data_len, CK_BYTE_PTR p_signature,
              CK_ULONG_PTR p_signature_len)
 {
@@ -1086,6 +1101,17 @@ CK_RV C_Sign(CK_SESSION_HANDLE session, CK_BYTE_PTR p_data, CK_ULONG data_len, C
     }
     pthread_mutex_unlock(&s_lock);
     return rv;
+}
+
+CK_RV C_DecryptInit(CK_SESSION_HANDLE session, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey)
+{
+    (void)session;
+    (void)pMechanism;
+    (void)hKey;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_DecryptInit");
+    pthread_mutex_unlock(&s_lock);
+    return CKR_OK;
 }
 
 CK_RV C_Decrypt(CK_SESSION_HANDLE session, CK_BYTE_PTR p_encrypted, CK_ULONG encrypted_len, CK_BYTE_PTR p_data,

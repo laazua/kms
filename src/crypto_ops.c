@@ -8,6 +8,8 @@
 
 #include "pkcs11.h"
 
+#include <string.h>
+
 int kms_crypto_sign(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE key, const unsigned char* data, size_t data_len,
                     unsigned char* out_sig, size_t sig_cap, size_t* out_len)
 {
@@ -16,9 +18,22 @@ int kms_crypto_sign(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE key, const unsig
     {
         return KMS_CRYPTO_ERR_INVALID;
     }
-    (void)key; /* 私钥句柄由 HSM 会话上下文绑定，不进入应用内存 */
+    /* RSA 为主路径；EC 密钥在 C_SignInit 返回机制/密钥类型不匹配时回退 */
+    CK_MECHANISM mech;
+    memset(&mech, 0, sizeof(mech));
+    mech.mechanism = CKM_RSA_PKCS;
+    CK_RV rv = C_SignInit(session, &mech, key);
+    if (rv == CKR_KEY_TYPE_INCONSISTENT || rv == CKR_MECHANISM_INVALID)
+    {
+        mech.mechanism = CKM_ECDSA;
+        rv = C_SignInit(session, &mech, key);
+    }
+    if (rv != CKR_OK)
+    {
+        return KMS_CRYPTO_ERR_PKCS11;
+    }
     CK_ULONG written = (CK_ULONG)sig_cap;
-    CK_RV rv = C_Sign(session, (CK_BYTE_PTR)data, (CK_ULONG)data_len, (CK_BYTE_PTR)out_sig, &written);
+    rv = C_Sign(session, (CK_BYTE_PTR)data, (CK_ULONG)data_len, (CK_BYTE_PTR)out_sig, &written);
     if (rv == CKR_BUFFER_TOO_SMALL)
     {
         return KMS_CRYPTO_ERR_BUF;
