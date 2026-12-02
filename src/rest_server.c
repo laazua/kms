@@ -504,7 +504,9 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         if (rc != KMS_ERR_POOL_OK)
         {
             rc = KMS_SIGN_REQ_ERR_PKCS11;
-            set_err(err, err_cap, "获取 HSM 会话失败");
+            char tmp[128];
+            (void)snprintf(tmp, sizeof(tmp), "获取 HSM 会话失败(pool_rc=%d)", rc);
+            set_err(err, err_cap, tmp);
             goto fail;
         }
         session_held = 1;
