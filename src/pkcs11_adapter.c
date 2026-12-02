@@ -80,6 +80,7 @@ int kms_pkcs11_resolve_slot_by_token_label(const char* token_label)
         if (strcmp(label, token_label) == 0)
         {
             s_slot_id = slots[i];
+            fprintf(stderr, "kms_pkcs11: 使用 token '%s' slot=%lu\n", label, (unsigned long)s_slot_id);
             found = 1;
             break;
         }
