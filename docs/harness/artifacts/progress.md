@@ -1,11 +1,11 @@
 # 进度看板（阶段与 sprint 视图；状态源见 registry.md）
 
 ## 当前状态
-- 阶段：6 — 前置接口服务（S6.1 契约规划中）
-- 当前 sprint：S6.1 — 证书注册表与签发/查询闭环（spec-6.md 已冻结，待冻结 sprint-6.1 契约）
-- 功能点：`registry.md`（注册源）/ `tasks.md`（视图）：todo 8 / doing 0 / done 41
-- 下一步：冻结 sprint-6.1 契约 → generator TDD 实现 → 独立 evaluator 验收
-- 当前动作：spec-6.md 已由 evaluator ses_independent_0_2 冻结；F6-01~F6-08 已注册码；准备 S6.1 契约
+- 阶段：6 — 前置接口服务（S6.1 实现中）
+- 当前 sprint：S6.1 — 证书注册表与签发/查询闭环（sprint-6.1.md 已冻结）
+- 功能点：`registry.md`（注册源）/ `tasks.md`（视图）：todo 3 / doing 5 / done 41
+- 下一步：S6.1 generator TDD 实现 → 独立 evaluator 验收 → S6.2
+- 当前动作：sprint-6.1.md 已冻结；F6-01~F6-04,F6-07 移入 doing，启动 generator 实现
 
 ## Sprint 列表（阶段 0）
 - [x] 0.1 harness 目录、三角色、产物模板、AGENTS.md 唯一入口
@@ -25,7 +25,7 @@
 - S4.2 安全与运维：R4-04~06（R4-04 多实例/故障转移+客户端超时/重试/故障转移；R4-05 运维接口：健康检查/HSM 会话状态/密钥元数据列表/脱敏审计日志；R4-06 配置集中管理：HSM 库路径/令牌标签/密钥标签/证书策略文件/mTLS 证书路径）— 门禁 evaluator PASS，须附安全审计项；规格见 `spec-4.md` [已完成，evaluation-4.2.md 3/3 PASS]
 - S5.1 测试与验收闭环：T5-02~05（单元基线映射、集成并发/7项聚合、C 回归基线、验收脚本 make acceptance）— 门禁 evaluator PASS；规格见 `spec-5.md`，契约见 `sprint-5.1.md` [已完成，evaluation-5.1.md 4/4 PASS]
 - S5.2 审计、文档与构建收口：T5-01、T5-06~08（SoftHSM/真机差异、安全审计清单、部署运维文档、构建脚本）— evaluator PASS（ses_independent_0_2，evaluation-5.2.md）；人工确认 2026-11-30 用户确认通过；规格见 `spec-5.md`，契约见 `sprint-5.2.md` [已完成]
-- S6.1 证书注册表与签发/查询闭环：F6-01~04,F6-07(部分)（文件型 JSONL 注册表、签发登记、证书查询/列表/状态、前置调度/ACL/配置/审计扩展）— 门禁 evaluator PASS；规格见 `spec-6.md` [todo，spec 已冻结，待契约]
+- S6.1 证书注册表与签发/查询闭环：F6-01~04,F6-07(部分)（文件型 JSONL 注册表、签发登记、证书查询/列表/状态、前置调度/ACL/配置/审计扩展）— 门禁 evaluator PASS；规格见 `spec-6.md`，契约见 `sprint-6.1.md` [doing]
 - S6.2 吊销、CRL 发布与运维收口：F6-05~06,F6-07(收口),F6-08（吊销登记、CRL 生成发布、运维扩展、测试验收文档）— 门禁 evaluator PASS + 人工确认；规格见 `spec-6.md` [todo]
 
 ## 测试
