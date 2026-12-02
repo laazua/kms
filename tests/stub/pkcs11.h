@@ -103,6 +103,38 @@ typedef CK_ATTRIBUTE* CK_ATTRIBUTE_PTR;
 typedef CK_MECHANISM* CK_MECHANISM_PTR;
 typedef CK_OBJECT_HANDLE* CK_OBJECT_HANDLE_PTR;
 typedef CK_ULONG* CK_ULONG_PTR;
+typedef CK_SLOT_ID* CK_SLOT_ID_PTR;
+typedef unsigned char CK_UTF8CHAR;
+
+typedef struct CK_VERSION
+{
+    CK_BYTE major;
+    CK_BYTE minor;
+} CK_VERSION;
+
+typedef struct CK_TOKEN_INFO
+{
+    CK_UTF8CHAR label[32];
+    CK_UTF8CHAR manufacturerID[32];
+    CK_UTF8CHAR model[16];
+    CK_BYTE serialNumber[16];
+    CK_FLAGS flags;
+    CK_ULONG ulMaxSessionCount;
+    CK_ULONG ulSessionCount;
+    CK_ULONG ulMaxRwSessionCount;
+    CK_ULONG ulRwSessionCount;
+    CK_ULONG ulMaxPinLen;
+    CK_ULONG ulMinPinLen;
+    CK_ULONG ulTotalPublicMemory;
+    CK_ULONG ulFreePublicMemory;
+    CK_ULONG ulTotalPrivateMemory;
+    CK_ULONG ulFreePrivateMemory;
+    CK_VERSION hardwareVersion;
+    CK_VERSION firmwareVersion;
+    CK_UTF8CHAR utcTime[16];
+} CK_TOKEN_INFO;
+
+typedef CK_TOKEN_INFO* CK_TOKEN_INFO_PTR;
 
 /* PKCS#11 API（stub 实现见 tests/stub/pkcs11.c） */
 CK_RV C_Initialize(CK_VOID_PTR p_init_args);
@@ -110,6 +142,8 @@ CK_RV C_Finalize(CK_VOID_PTR p_reserved);
 CK_RV C_OpenSession(CK_SLOT_ID slot_id, CK_FLAGS flags, CK_VOID_PTR p_application, void* notify,
                     CK_SESSION_HANDLE* out_session);
 CK_RV C_CloseSession(CK_SESSION_HANDLE session);
+CK_RV C_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList, CK_ULONG_PTR pulCount);
+CK_RV C_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo);
 CK_RV C_Login(CK_SESSION_HANDLE session, CK_USER_TYPE user_type, CK_BYTE_PTR pin, CK_ULONG pin_len);
 CK_RV C_GenerateKeyPair(CK_SESSION_HANDLE session, CK_MECHANISM_PTR p_mechanism, CK_ATTRIBUTE_PTR p_public_template,
                         CK_ULONG public_count, CK_ATTRIBUTE_PTR p_private_template, CK_ULONG private_count,

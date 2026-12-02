@@ -726,6 +726,46 @@ CK_RV C_Finalize(CK_VOID_PTR p_reserved)
     return rv;
 }
 
+CK_RV C_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList, CK_ULONG_PTR pulCount)
+{
+    (void)tokenPresent;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_GetSlotList");
+    pthread_mutex_unlock(&s_lock);
+    if (pulCount == NULL)
+    {
+        return CKR_GENERAL_ERROR;
+    }
+    if (pSlotList == NULL)
+    {
+        *pulCount = 1u;
+        return CKR_OK;
+    }
+    if (*pulCount < 1u)
+    {
+        *pulCount = 1u;
+        return CKR_BUFFER_TOO_SMALL;
+    }
+    pSlotList[0] = 0u;
+    *pulCount = 1u;
+    return CKR_OK;
+}
+
+CK_RV C_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo)
+{
+    (void)slotID;
+    pthread_mutex_lock(&s_lock);
+    stub_log_call("C_GetTokenInfo");
+    pthread_mutex_unlock(&s_lock);
+    if (pInfo == NULL)
+    {
+        return CKR_GENERAL_ERROR;
+    }
+    memset(pInfo, 0, sizeof(*pInfo));
+    /* 默认 label 为空；测试可按需扩展。 */
+    return CKR_OK;
+}
+
 CK_RV C_OpenSession(CK_SLOT_ID slot_id, CK_FLAGS flags, CK_VOID_PTR p_application, void* notify,
                     CK_SESSION_HANDLE* out_session)
 {

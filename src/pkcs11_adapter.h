@@ -40,12 +40,16 @@
 #define KMS_PKCS11_LOGIN_USER_TYPE CKU_USER
 #endif
 
-#define KMS_PKCS11_SLOT_ID ((CK_SLOT_ID)0UL)
-
 /* 适配层错误码（负值表示失败） */
 #define KMS_ERR_PKCS11 (-10)
 #define KMS_ERR_INVALID_ARG (-11)
 #define KMS_ERR_PIN_ENV (-12)
+
+/** 设置会话使用的 slot；默认 0。 */
+int kms_pkcs11_set_slot(CK_SLOT_ID slot);
+
+/** 按 token label 查找已初始化 token 所在 slot 并设置；未找到返回 KMS_ERR_PKCS11。 */
+int kms_pkcs11_resolve_slot_by_token_label(const char* token_label);
 
 /** 调用 C_Initialize；成功返回 0，CK_RV 失败返回 KMS_ERR_PKCS11。 */
 int kms_pkcs11_initialize(void);

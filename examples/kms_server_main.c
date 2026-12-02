@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "pkcs11_adapter.h"
 #include "rest_server.h"
 #include "server_config.h"
 #include "session_pool.h"
@@ -82,6 +83,16 @@ int main(int argc, char** argv)
     {
         fprintf(stderr, "会话池初始化失败: %d（检查 HSM/PKCS11 库与 PIN 环境变量）\n", rc);
         return 1;
+    }
+
+    if (settings.pkcs11_token_label[0] != '\0')
+    {
+        if (kms_pkcs11_resolve_slot_by_token_label(settings.pkcs11_token_label) != 0)
+        {
+            fprintf(stderr, "未找到 token label 对应 slot: %s\n", settings.pkcs11_token_label);
+            (void)kms_pool_finalize();
+            return 1;
+        }
     }
 
     KmsServerConfig cfg;
