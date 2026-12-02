@@ -85,6 +85,8 @@
 
 ### 8.1 服务端示例（`examples/kms_server_main.c`）
 
+> SoftHSM 快速启动见 `docs/ops/quickstart-server.md`。
+
 **构建**
 
 ```sh

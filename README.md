@@ -17,6 +17,7 @@
 - [前置接口服务设计](./docs/design/front-service.md)
 - [构建说明](./docs/ops/build.md)
 - [部署文档](./docs/ops/deployment.md)
+- [服务端快速启动（SoftHSM）](./docs/ops/quickstart-server.md)
 - [运维文档](./docs/ops/operations.md)
 - [安全审计清单](./docs/security/audit-checklist.md)
 
