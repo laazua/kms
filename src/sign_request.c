@@ -2180,7 +2180,9 @@ int kms_sign_request_handle_ctx(const KmsSignDispatchCtx* ctx, const KmsSignRequ
     int krc = kms_key_find_by_label(session, req->key_id, &meta);
     if (krc != KMS_KEY_OK)
     {
-        set_err(err, err_cap, "密钥检索失败");
+        char tmp[128];
+        (void)snprintf(tmp, sizeof(tmp), "密钥检索失败(krc=%d)", krc);
+        set_err(err, err_cap, tmp);
         return KMS_SIGN_REQ_ERR_PKCS11;
     }
     CK_OBJECT_HANDLE ca_private_key = meta.private_handle;
