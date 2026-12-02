@@ -598,7 +598,7 @@ int kms_mtls_client_config_load(const char* path, KmsMtlsClientSettings* out, ch
 #ifdef KMS_CLIENT_MAIN
 int main(int argc, char** argv)
 {
-    if (argc < 8)
+    if (argc < 7)
     {
         fprintf(stderr,
                 "usage: %s host port ca cert key req_wire [req_len]\n"
