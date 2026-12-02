@@ -11,6 +11,14 @@
 
 ## 文档
 
+**使用指南（从这里开始，中英双语）**
+
+- [中文指南](./docs/guide/zh.md)：编译依赖、部署配置、全部请求示例、无前置服务直连用法、网络与安全边界
+- [English guide](./docs/guide/en.md)：same five topics in English
+- [指南导航](./docs/guide/README.md)
+
+**设计、运维与历史产物**
+
 - [项目初始化](./docs/kms-init.md)
 - [Harness 使用文档](./docs/harness-usage.md)
 - [架构与设计](./docs/design/architecture.md)
