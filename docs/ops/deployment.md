@@ -105,7 +105,8 @@ make clean && make server \
 
 1. 复制 `config/kms-server.conf.example` 为部署配置，填写 `pkcs11.lib`、`pkcs11.token_label`、`key.label`、`tls.*`、`acl.file`、`ip_acl.file`、`cert_registry_path`、`crl_output_path`、`listen_addr`、`port` 等；不写入 PIN/口令字面量。
 2. 准备 mTLS 证书与 ACL/IP 白名单文件；`cert_registry_path` 父目录存在且权限受控。
-3. 注入 PIN（示例仅支持 `pin.source=env`）：`export KMS_PIN='<由受控通道注入>'`（不要写入配置/代码/命令历史）。
+3. 确认 HSM 内存在 `key.label` 对应的签名私钥（SIGN/ISSUE/CRL 均使用）；SoftHSM 测试可用 `pkcs11-tool --keypairgen` 生成，见 `quickstart-server.md` 2.1。
+4. 注入 PIN（示例仅支持 `pin.source=env`）：`export KMS_PIN='<由受控通道注入>'`（不要写入配置/代码/命令历史）。
 
 **启动**
 
