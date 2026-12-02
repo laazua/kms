@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 /* 会话池探测口径固定：kms_pool_acquire + kms_pool_release 试探；不暴露 PIN/句柄密钥材料 */
