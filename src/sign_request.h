@@ -15,6 +15,7 @@
 #include <stddef.h>
 
 typedef struct KmsCertRegistry KmsCertRegistry; /* forward decl，S6.1 证书注册表 */
+typedef struct KmsAuditLog KmsAuditLog;         /* forward decl，S6.2 审计 */
 
 #define KMS_SIGN_REQ_OK 0
 #define KMS_SIGN_REQ_ERR_INVALID (-1)
@@ -23,11 +24,16 @@ typedef struct KmsCertRegistry KmsCertRegistry; /* forward decl，S6.1 证书注
 #define KMS_SIGN_REQ_ERR_DENIED (-4)
 #define KMS_SIGN_REQ_ERR_SIGN (-5)
 #define KMS_SIGN_REQ_ERR_PKCS11 (-6)
-#define KMS_SIGN_REQ_ERR_UNSUPPORTED (-7)       /* op 5-7 S6.1 预留拒绝 */
+#define KMS_SIGN_REQ_ERR_UNSUPPORTED (-7)       /* op 5-7 预留拒绝（S6.2 中 5-7 已实现） */
 #define KMS_SIGN_REQ_ERR_NOT_FOUND (-8)         /* CERT_QUERY 不存在 */
 #define KMS_SIGN_REQ_ERR_REGISTRY_WRITE (-9)    /* 登记写入失败 */
 #define KMS_SIGN_REQ_ERR_REGISTRY_FULL (-10)    /* 注册表满 */
 #define KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT (-11) /* 注册表损坏 */
+#define KMS_SIGN_REQ_ERR_ALREADY_REVOKED (-12)  /* F6-05 已吊销 */
+#define KMS_SIGN_REQ_ERR_NOT_ACTIVE (-13)       /* F6-05 非 active/revoked */
+#define KMS_SIGN_REQ_ERR_CRL_PUBLISH (-14)      /* CRL 发布失败 */
+#define KMS_SIGN_REQ_ERR_CRL_STATE (-15)        /* CRL state finalized 失败 */
+#define KMS_SIGN_REQ_ERR_CRL_TOO_LARGE (-16)    /* CRL 超 16MiB */
 
 #define KMS_SIGN_OP_SIGN 1
 #define KMS_SIGN_OP_ISSUE 2
@@ -58,6 +64,9 @@ typedef struct KmsSignRequest
     int has_fingerprint;                                    /* 0/1 */
     int limit;                                              /* CERT_LIST: 默认50 */
     int offset;                                             /* CERT_LIST: 默认0 */
+    /* S6.2 新增 */
+    int revoke_reason;     /* CERT_REVOKE: 0-6 */
+    int has_revoke_reason; /* 0/1 */
 } KmsSignRequest;
 
 typedef struct KmsSignResponse
@@ -71,7 +80,22 @@ typedef struct KmsSignResponse
     size_t json_body_len;
 } KmsSignResponse;
 
+typedef struct KmsSignDispatchCtx
+{
+    CK_SESSION_HANDLE session;
+    KmsCertRegistry* registry;
+    const char* cert_registry_path; /* CRL state sidecar 定位 */
+    const char* crl_output_path;    /* CRL 发布路径 */
+    int crl_validity_seconds;
+    const char* ca_key_id;    /* 用于查找 CA 私钥句柄，来自 KmsServerConfig.ca_key_id */
+    int ca_key_algorithm;     /* KMS_KEY_ALG_RSA/KMS_KEY_ALG_ECDSA；op6 时由 ca_key_id 查 KmsKeyMeta.algorithm 得到 */
+    const char* issuer_cn;    /* CRL issuer CN；NULL/空时 dispatch 视为 "KMS Sub CA" */
+    KmsAuditLog* audit;       /* 可选，CRL_PUBLISH_RECOVERED/发布审计 */
+} KmsSignDispatchCtx;
+
 int kms_sign_request_parse(const char* wire, size_t len, KmsSignRequest* out, char* err, size_t err_cap);
+int kms_sign_request_handle_ctx(const KmsSignDispatchCtx* ctx, const KmsSignRequest* req, KmsSignResponse* out, char* err,
+                                size_t err_cap);
 int kms_sign_request_handle(CK_SESSION_HANDLE session, KmsCertRegistry* registry, const KmsSignRequest* req,
                             KmsSignResponse* out, char* err, size_t err_cap);
 void kms_sign_response_free(KmsSignResponse* resp);

@@ -12,6 +12,7 @@
 
 #include <openssl/asn1.h>
 #include <openssl/bio.h>
+#include <openssl/bn.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/objects.h>
@@ -129,14 +130,37 @@ static int add_revoked_entry(X509_CRL* crl, const KmsRevokedEntry* entry)
     return 1;
 }
 
-static int add_crl_number(X509_CRL* crl, long number)
+static int add_crl_number_u64(X509_CRL* crl, uint64_t number)
 {
     ASN1_INTEGER* value = ASN1_INTEGER_new();
-    if (value == NULL || ASN1_INTEGER_set(value, number) != 1)
+    if (value == NULL)
+    {
+        return 0;
+    }
+#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+    if (ASN1_INTEGER_set_uint64(value, number) != 1)
     {
         ASN1_INTEGER_free(value);
         return 0;
     }
+#else
+    {
+        BIGNUM* bn = BN_new();
+        if (bn == NULL || BN_set_word(bn, (BN_ULONG)number) != 1)
+        {
+            BN_free(bn);
+            ASN1_INTEGER_free(value);
+            return 0;
+        }
+        if (BN_to_ASN1_INTEGER(bn, value) == NULL)
+        {
+            BN_free(bn);
+            ASN1_INTEGER_free(value);
+            return 0;
+        }
+        BN_free(bn);
+    }
+#endif
     X509_EXTENSION* ext = X509V3_EXT_i2d(NID_crl_number, 0, value);
     ASN1_INTEGER_free(value);
     if (ext == NULL || X509_CRL_add_ext(crl, ext, -1) != 1)
@@ -146,6 +170,259 @@ static int add_crl_number(X509_CRL* crl, long number)
     }
     X509_EXTENSION_free(ext);
     return 1;
+}
+
+static int add_crl_number(X509_CRL* crl, long number)
+{
+    if (number < 0L)
+    {
+        return 0;
+    }
+    return add_crl_number_u64(crl, (uint64_t)number);
+}
+
+static int serial_hex_to_asn1(const char* serial_hex, ASN1_INTEGER** out)
+{
+    if (serial_hex == NULL || serial_hex[0] == '\0' || out == NULL)
+    {
+        return 0;
+    }
+    size_t n = strlen(serial_hex);
+    if (n < 1u || n > 64u)
+    {
+        return 0;
+    }
+    if (serial_hex[0] == '0' && (serial_hex[1] == 'x' || serial_hex[1] == 'X'))
+    {
+        return 0;
+    }
+    for (size_t i = 0u; i < n; ++i)
+    {
+        char c = serial_hex[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+        {
+            return 0;
+        }
+    }
+    BIGNUM* bn = NULL;
+    if (BN_hex2bn(&bn, serial_hex) == 0 || bn == NULL)
+    {
+        BN_free(bn);
+        return 0;
+    }
+    ASN1_INTEGER* ai = BN_to_ASN1_INTEGER(bn, NULL);
+    BN_free(bn);
+    if (ai == NULL)
+    {
+        return 0;
+    }
+    *out = ai;
+    return 1;
+}
+
+static int add_revoked_entry_v2(X509_CRL* crl, const KmsRevokedEntryV2* entry)
+{
+    X509_REVOKED* revoked = X509_REVOKED_new();
+    if (revoked == NULL)
+    {
+        return 0;
+    }
+    ASN1_INTEGER* serial = NULL;
+    if (!serial_hex_to_asn1(entry->serial_hex, &serial) || X509_REVOKED_set_serialNumber(revoked, serial) != 1)
+    {
+        ASN1_INTEGER_free(serial);
+        X509_REVOKED_free(revoked);
+        return 0;
+    }
+    ASN1_INTEGER_free(serial);
+
+    ASN1_TIME* when = ASN1_TIME_new();
+    if (when == NULL || entry->revocation_time == NULL || ASN1_TIME_set_string(when, entry->revocation_time) != 1 ||
+        X509_REVOKED_set_revocationDate(revoked, when) != 1)
+    {
+        ASN1_TIME_free(when);
+        X509_REVOKED_free(revoked);
+        return 0;
+    }
+    ASN1_TIME_free(when);
+
+    if (entry->reason_code != -1)
+    {
+        ASN1_ENUMERATED* reason = ASN1_ENUMERATED_new();
+        if (reason == NULL || ASN1_ENUMERATED_set(reason, (long)entry->reason_code) != 1)
+        {
+            ASN1_ENUMERATED_free(reason);
+            X509_REVOKED_free(revoked);
+            return 0;
+        }
+        X509_EXTENSION* ext = X509V3_EXT_i2d(NID_crl_reason, 0, reason);
+        ASN1_ENUMERATED_free(reason);
+        if (ext == NULL || X509_REVOKED_add_ext(revoked, ext, -1) != 1)
+        {
+            X509_EXTENSION_free(ext);
+            X509_REVOKED_free(revoked);
+            return 0;
+        }
+        X509_EXTENSION_free(ext);
+    }
+
+    if (X509_CRL_add0_revoked(crl, revoked) != 1)
+    {
+        X509_REVOKED_free(revoked);
+        return 0;
+    }
+    return 1;
+}
+
+int kms_crl_issue_v2(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE ca_private_key, const KmsCrlParamsV2* params,
+                     const KmsRevokedEntryV2* revoked, size_t revoked_count, X509_CRL** out_crl)
+{
+    s_sig_zeroized = -1;
+    if (out_crl == NULL)
+    {
+        return KMS_CRL_ERR_INVALID;
+    }
+    *out_crl = NULL;
+    if (session == CK_INVALID_HANDLE || ca_private_key == CK_INVALID_OBJECT_HANDLE || params == NULL ||
+        params->issuer_cn == NULL || params->issuer_cn[0] == '\0' || params->validity_days <= 0 ||
+        (params->key_algorithm != KMS_KEY_ALG_RSA && params->key_algorithm != KMS_KEY_ALG_ECDSA) ||
+        (revoked == NULL && revoked_count > 0u))
+    {
+        return KMS_CRL_ERR_INVALID;
+    }
+    for (size_t i = 0u; i < revoked_count; ++i)
+    {
+        if (revoked[i].serial_hex == NULL || revoked[i].serial_hex[0] == '\0')
+        {
+            return KMS_CRL_ERR_INVALID;
+        }
+        size_t sl = strlen(revoked[i].serial_hex);
+        if (sl < 1u || sl > 64u)
+        {
+            return KMS_CRL_ERR_INVALID;
+        }
+        if (revoked[i].serial_hex[0] == '0' &&
+            (revoked[i].serial_hex[1] == 'x' || revoked[i].serial_hex[1] == 'X'))
+        {
+            return KMS_CRL_ERR_INVALID;
+        }
+        for (size_t k = 0u; k < sl; ++k)
+        {
+            char c = revoked[i].serial_hex[k];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+            {
+                return KMS_CRL_ERR_INVALID;
+            }
+        }
+        if (revoked[i].revocation_time == NULL || revoked[i].revocation_time[0] == '\0')
+        {
+            return KMS_CRL_ERR_INVALID;
+        }
+    }
+
+    X509_CRL* crl = X509_CRL_new();
+    if (crl == NULL)
+    {
+        return KMS_CRL_ERR_ALLOC;
+    }
+    int rc = KMS_CRL_ERR_EXT;
+    X509_NAME* name = NULL;
+    ASN1_TIME* this_update = NULL;
+    ASN1_TIME* next_update = NULL;
+    unsigned char signature[KMS_CRL_SIG_CAP];
+    memset(signature, 0, sizeof(signature));
+    int signature_locked = 0;
+
+    name = X509_NAME_new();
+    if (name == NULL ||
+        X509_NAME_add_entry_by_NID(name, NID_commonName, MBSTRING_ASC, (const unsigned char*)params->issuer_cn,
+                                   (int)strlen(params->issuer_cn), -1, 0) != 1 ||
+        X509_CRL_set_version(crl, X509_CRL_VERSION_2) != 1 || X509_CRL_set_issuer_name(crl, name) != 1)
+    {
+        goto fail;
+    }
+    X509_NAME_free(name);
+    name = NULL;
+
+    this_update = X509_gmtime_adj(NULL, 0L);
+    next_update = X509_gmtime_adj(NULL, (long)params->validity_days * 86400L);
+    if (this_update == NULL || next_update == NULL || X509_CRL_set1_lastUpdate(crl, this_update) != 1 ||
+        X509_CRL_set1_nextUpdate(crl, next_update) != 1)
+    {
+        rc = KMS_CRL_ERR_ALLOC;
+        goto fail;
+    }
+    ASN1_TIME_free(this_update);
+    this_update = NULL;
+    ASN1_TIME_free(next_update);
+    next_update = NULL;
+
+    for (size_t i = 0u; i < revoked_count; ++i)
+    {
+        if (!add_revoked_entry_v2(crl, &revoked[i]))
+        {
+            goto fail;
+        }
+    }
+    if (!add_crl_number_u64(crl, params->crl_number) || !set_signature_algorithm(crl, params->key_algorithm))
+    {
+        goto fail;
+    }
+    (void)X509_CRL_sort(crl);
+
+    unsigned char* tbs = NULL;
+    int tbs_len = i2d_re_X509_CRL_tbs(crl, &tbs);
+    if (tbs_len <= 0)
+    {
+        goto fail;
+    }
+    if (kms_mem_lock(signature, sizeof(signature)) != KMS_MEM_OK)
+    {
+        OPENSSL_free(tbs);
+        rc = KMS_CRL_ERR_ALLOC;
+        goto fail;
+    }
+    signature_locked = 1;
+
+    size_t signature_len = 0u;
+    int sign_rc = kms_p11_signer_sign(session, ca_private_key, tbs, (size_t)tbs_len, params->key_algorithm, NID_sha256,
+                                      signature, sizeof(signature), &signature_len);
+    OPENSSL_free(tbs);
+    if (sign_rc != KMS_SIGNER_OK)
+    {
+        rc = sign_rc == KMS_SIGNER_ERR_BUF ? KMS_CRL_ERR_BUF
+                                           : (sign_rc == KMS_SIGNER_ERR_PKCS11 ? KMS_CRL_ERR_PKCS11 : KMS_CRL_ERR_SIGN);
+        goto fail;
+    }
+
+    const ASN1_BIT_STRING* out_sig = NULL;
+    const X509_ALGOR* out_alg = NULL;
+    X509_CRL_get0_signature(crl, &out_sig, &out_alg);
+    (void)out_alg;
+    ASN1_BIT_STRING* mutable_sig = (ASN1_BIT_STRING*)out_sig;
+    if (mutable_sig == NULL || ASN1_BIT_STRING_set(mutable_sig, signature, (int)signature_len) != 1)
+    {
+        goto fail;
+    }
+    mutable_sig->flags = (long)ASN1_STRING_FLAG_BITS_LEFT;
+    (void)kms_mem_unlock_zero(signature, sizeof(signature));
+    signature_locked = 0;
+    s_sig_zeroized = all_zero(signature, sizeof(signature)) ? 1 : 0;
+
+    *out_crl = crl;
+    return KMS_CRL_OK;
+
+fail:
+    if (signature_locked != 0)
+    {
+        (void)kms_mem_unlock_zero(signature, sizeof(signature));
+        s_sig_zeroized = all_zero(signature, sizeof(signature)) ? 1 : 0;
+    }
+    X509_NAME_free(name);
+    ASN1_TIME_free(this_update);
+    ASN1_TIME_free(next_update);
+    X509_CRL_free(crl);
+    return rc;
 }
 
 int kms_crl_issue(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE ca_private_key, const KmsCrlParams* params,

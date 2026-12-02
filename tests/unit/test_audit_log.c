@@ -25,12 +25,14 @@
 
 static int line_has_only_whitelist_fields(const char* line)
 {
-    /* 固定单行格式：ts= event= op= result= session= object= key_id=，无其他字段 */
+    /* 固定单行格式：ts= event= op= result= session= object= key_id= serial= fp= subject_cn= crl_number= crl_stage= who= */
     return strncmp(line, "ts=", 3u) == 0 && strstr(line, " event=") != NULL && strstr(line, " op=") != NULL &&
            strstr(line, " result=") != NULL && strstr(line, " session=") != NULL && strstr(line, " object=") != NULL &&
-           strstr(line, " key_id=") != NULL && strstr(line, "pin") == NULL && strstr(line, "PIN=") == NULL &&
-           strstr(line, "private") == NULL && strstr(line, "secret") == NULL && strstr(line, "password") == NULL &&
-           strstr(line, "seed") == NULL;
+           strstr(line, " key_id=") != NULL && strstr(line, " serial=") != NULL && strstr(line, " fp=") != NULL &&
+           strstr(line, " subject_cn=") != NULL && strstr(line, " crl_number=") != NULL &&
+           strstr(line, " crl_stage=") != NULL && strstr(line, " who=") != NULL && strstr(line, "pin") == NULL &&
+           strstr(line, "PIN=") == NULL && strstr(line, "private") == NULL && strstr(line, "secret") == NULL &&
+           strstr(line, "password") == NULL && strstr(line, "seed") == NULL;
 }
 
 int main(void)
@@ -38,7 +40,7 @@ int main(void)
     /* 契约常量 */
     CHECK(KMS_AUDIT_OK == 0 && KMS_AUDIT_ERR_INVALID == -1 && KMS_AUDIT_ERR_IO == -2 && KMS_AUDIT_ERR_NOMEM == -3,
           "KMS_AUDIT_* 错误码");
-    CHECK(KMS_AUDIT_LINE_MAX == 1024u && KMS_AUDIT_PATH_MAX == 512u && KMS_AUDIT_EVENT_MAX == 32u, "KMS_AUDIT_* 尺寸");
+    CHECK(KMS_AUDIT_LINE_MAX == 1536u && KMS_AUDIT_PATH_MAX == 512u && KMS_AUDIT_EVENT_MAX == 32u, "KMS_AUDIT_* 尺寸");
     CHECK(KMS_SIGN_REQ_MAX_KEY_ID == 64u, "复用 KMS_SIGN_REQ_MAX_KEY_ID");
 
     const char* path = "build/bin/audit_test.log";

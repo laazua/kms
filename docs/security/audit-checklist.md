@@ -41,3 +41,13 @@
 - 6 类硬指标覆盖：A-01/A-02（私钥不出 HSM）、A-03/A-04（CKA）、A-05/A-06（CK_RV）、A-07/A-08（内存锁定与零化）、A-09（PIN 不硬编码）、A-10（审计脱敏），均已覆盖。
 - 专项覆盖：mTLS/TLS1.2+（A-11/A-12）、证书访问控制/IP 白名单拒绝（A-13/A-14）、请求响应无私钥（A-15）、无 SSL/会话对象泄漏（A-16/A-17）、并发签名（A-18）、多实例/故障转移（A-19）、运维只读脱敏（A-20）、配置集中管理（A-21）、构建测试口径（A-22）。
 - 总条目：22 条。**本机 stub 验收通过，不代表真实 HSM/真机部署已验收**。
+
+## S6.2 增补（吊销/CRL/运维收口）
+
+| ID | 检查项 | 适用范围 | 验证方式 | 证据位置 | 结论/状态 | 备注（含真机待复验） |
+|---:|---|---|---|---|---|---|
+| S6-01 | 吊销仅 active 允许，拒绝路径不写状态变更、不 C_Sign | CERT_REVOKE | 单元/集成测试；源码审查 | `src/cert_registry.c`、`src/sign_request.c`、`tests/unit/test_cert_registry_revoke.c`、`tests/integration/test_cert_revoke.c` | 本机stub通过 | 真机复核证书状态与审计；**环境验证项** |
+| S6-02 | CRL 签名经 HSM C_Sign，number 不复用，5步事务/恢复 | CRL_PUBLISH | 单元/集成测试；state sidecar 故障注入 | `src/crl_publish.c`、`src/crl_issuer.c`、`tests/unit/test_crl_publish.c`、`tests/integration/test_crl_publish_ops.c` | 本机stub通过 | 真机厂商 PKCS#11 C_Sign/会话行为复核；**环境验证项** |
+| S6-03 | CRL 原子发布 tmp+fsync+rename，0644；>16MiB 拒绝不覆盖 | CRL 发布 | 单元测试/文件权限检查 | `src/crl_publish.c` | 本机stub通过 | 生产文件系统权限/备份复核；**环境验证项** |
+| S6-04 | 审计含 CERT_REVOKE/CRL_PUBLISH/CRL_PUBLISH_RECOVERED，脱敏 | 审计 | 单元测试；敏感串扫描 | `src/audit_log.c`、`tests/unit/test_config_crl_ops.c` | 本机stub通过 | 真机审计落盘/SIEM 对接复核；**环境验证项** |
+| S6-05 | ops 只读暴露 CRL state/stale/warning，不暴露私钥/PIN/DER | 运维 | 单元测试；源码审查 | `src/ops_endpoints.c`、`tests/unit/test_config_crl_ops.c` | 本机stub通过 | 远程暴露仍需 mTLS+ACL+IP；**环境验证项** |

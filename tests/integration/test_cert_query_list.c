@@ -112,13 +112,10 @@ int main(void)
     ASSERT(rc == KMS_SIGN_REQ_ERR_INVALID, "limit 0");
     kms_sign_request_free(&req);
 
-    /* op 5-7 unsupported */
-    memset(&resp, 0, sizeof(resp));
+    /* op 5-7: S6.2 已实现；op5 缺字段应被拒绝 */
     const char* w5 = "{\"op\":5}";
-    ASSERT(kms_sign_request_parse(w5, strlen(w5), &req, err, sizeof(err)) == KMS_SIGN_REQ_OK, "parse op5");
-    rc = kms_sign_request_handle(CK_INVALID_HANDLE, reg, &req, &resp, err, sizeof(err));
-    ASSERT(rc == KMS_SIGN_REQ_ERR_UNSUPPORTED, "op5 unsupported");
-    kms_sign_response_free(&resp);
+    rc = kms_sign_request_parse(w5, strlen(w5), &req, err, sizeof(err));
+    ASSERT(rc == KMS_SIGN_REQ_ERR_INVALID, "op5 missing fields rejected");
     kms_sign_request_free(&req);
 
     kms_cert_registry_close(reg);

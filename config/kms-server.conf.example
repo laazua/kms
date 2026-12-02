@@ -30,9 +30,9 @@ pin.env=KMS_PIN                 # pin.source=env 时：PIN 来源环境变量名
 pin.file=/etc/kms/pin           # pin.source=file 时：受控文件路径（非口令内容；文件权限 0600 root）
 # 无 pin= / pin.value= / password= / secret= 等含口令键；未知键被拒。
 
-# ---- S6.1 证书注册表 / CRL / 列表（公开路径/阈值，不含 PIN）----
+# ---- S6.1/S6.2 证书注册表 / CRL / 列表（公开路径/阈值，不含 PIN）----
 cert_registry_path=data/cert-registry.jsonl  # 证书注册表 JSONL（0600，目录 0700）
-crl_output_path=data/kms.crl.der             # CRL DER 输出路径（S6.1 仅校验/存储，S6.2 使用）
+crl_output_path=data/kms.crl.der             # CRL DER 输出路径（S6.2 CRL_PUBLISH 原子发布，0644）
 crl_validity_seconds=86400                   # CRL 有效期秒，范围 3600-2592000
 cert_list_default_limit=50                   # CERT_LIST 默认 limit，范围 1-100
 cert_list_max_limit=100                      # CERT_LIST 最大 limit，必须为 100

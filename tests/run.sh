@@ -44,6 +44,7 @@ run_c_suite() {
       "$ROOT/src/rest_server.c" "$ROOT/examples/mtls_client.c" \
       "$ROOT/src/cluster.c" "$ROOT/src/ops_endpoints.c" "$ROOT/src/audit_log.c" "$ROOT/src/server_config.c" \
       "$ROOT/src/cert_registry.c" \
+      "$ROOT/src/crl_publish.c" \
       "$ROOT/tests/stub/pkcs11.c" $LIBS -o "$bin"
     echo "== 运行 C 测试 $bin =="
     "$bin"

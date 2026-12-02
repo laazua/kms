@@ -78,3 +78,11 @@
 | 审计日志异常 | 检查脱敏规则与存储完整性；暂停对外暴露受影响运维接口 | 日志快照哈希 | 不删除原始证据 |
 
 > 以上生产应急动作涉及真实 HSM/网络设备的为**环境验证项/未在本机验收**。
+
+## S6.2 吊销与 CRL 运维（增补）
+
+- **吊销**：仅授权 CN 可通过 op=5 吊销 active 证书；原因码 0-6。拒绝不写状态变更。
+- **CRL 发布**：op=6 显式触发；CERT_REVOKE 只置 stale。发布失败不覆盖已有有效 CRL；步骤5失败时 CRL 已发布但 state 未 finalized，审计 `crl_state_write`。
+- **CRL_GET**：op=7 只读返回已发布 CRL DER。
+- **观测**：ops 暴露 `crl_number/pending/crl_stale/crl_warning/last_this_update/last_next_update/crl_output_exists/readable`。
+- **阈值**：CRL >=12MiB warning，>16MiB 拒绝发布。真机性能/FS 行为为**环境验证项**。

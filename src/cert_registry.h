@@ -15,6 +15,16 @@
 #define KMS_CERT_REG_ERR_DUPLICATE_SERIAL (-4)
 #define KMS_CERT_REG_ERR_FULL (-5)
 #define KMS_CERT_REG_ERR_CORRUPT (-6)
+#define KMS_CERT_REG_ERR_ALREADY_REVOKED (-7)
+#define KMS_CERT_REG_ERR_NOT_ACTIVE (-8)
+
+#define KMS_CERT_REG_REASON_UNSPECIFIED 0
+#define KMS_CERT_REG_REASON_KEY_COMPROMISE 1
+#define KMS_CERT_REG_REASON_CA_COMPROMISE 2
+#define KMS_CERT_REG_REASON_AFFILIATION_CHANGED 3
+#define KMS_CERT_REG_REASON_SUPERSEDED 4
+#define KMS_CERT_REG_REASON_CESSATION_OF_OPERATION 5
+#define KMS_CERT_REG_REASON_CERTIFICATE_HOLD 6
 
 #define KMS_CERT_REG_SERIAL_HEX_MAX 64u
 #define KMS_CERT_REG_FPR_HEX_LEN 64u
@@ -59,6 +69,24 @@ int kms_cert_registry_list(KmsCertRegistry* reg, int offset, int limit, KmsCertR
                            size_t* out_count, size_t* out_total, char* err, size_t err_cap);
 int kms_cert_registry_count_effective(KmsCertRegistry* reg, size_t* out_count, char* err, size_t err_cap);
 int kms_cert_registry_warning(KmsCertRegistry* reg, int* out_warn, char* err, size_t err_cap);
+
+/* 吊销：仅 status=active 的最新记录可吊销（含 not_after 已过期但 status 仍 active）。
+ * unknown serial -> KMS_CERT_REG_ERR_NOT_FOUND
+ * latest status=revoked -> KMS_CERT_REG_ERR_ALREADY_REVOKED
+ * latest status 非 active/revoked -> KMS_CERT_REG_ERR_NOT_ACTIVE
+ * reason 不在 0-6 -> KMS_CERT_REG_ERR_INVALID
+ * 成功时追加一条 revoked 记录，revoked_at 使用 UTC ISO8601 "YYYY-MM-DDTHH:MM:SSZ"，
+ * 其余证书元数据字段与原 active 记录一致。
+ * 并发：函数内部 flock(LOCK_EX) 保护，读最新状态后 append；仅一个并发请求成功。 */
+int kms_cert_registry_revoke(KmsCertRegistry* reg, const char* serial, int reason, const char* revoked_at_utc, char* err,
+                             size_t err_cap);
+
+/* 列出当前 revoked 最新记录（按 serial 去重取最新，status==revoked）。
+ * out_items 由调用方分配 cap 条；返回实际条数 out_count、总 revoked 数 out_total。
+ * items[i].cert_der_b64 可为 NULL/0（CRL 生成不需要 DER）。 */
+int kms_cert_registry_list_revoked(KmsCertRegistry* reg, KmsCertRecord* out_items, size_t cap, size_t* out_count,
+                                   size_t* out_total, char* err, size_t err_cap);
+
 void kms_cert_record_free(KmsCertRecord* rec);
 void kms_cert_record_free_array(KmsCertRecord* items, size_t count);
 

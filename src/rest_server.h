@@ -26,6 +26,11 @@ typedef struct KmsServerConfig
     const char* audit_log_path;     /* 可选；非 NULL 时写审计 */
     int cert_list_default_limit;    /* 默认 50 */
     int cert_list_max_limit;        /* 必须为 100 */
+    /* S6.2 新增（尾部追加，顺序定死） */
+    const char* crl_output_path; /* 默认 data/kms.crl.der */
+    int crl_validity_seconds;    /* 默认 86400，范围 3600-2592000 */
+    const char* ca_key_id;       /* 默认 settings.key_label */
+    const char* crl_issuer_cn;   /* NULL 表示使用默认 "KMS Sub CA" */
 } KmsServerConfig;
 
 int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* src_ip, char* err, size_t err_cap);

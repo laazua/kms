@@ -464,6 +464,10 @@ int kms_server_config_to_rest(const KmsServerSettings* in, KmsServerConfig* out)
     out->audit_log_path = NULL;
     out->cert_list_default_limit = in->cert_list_default_limit;
     out->cert_list_max_limit = in->cert_list_max_limit;
+    out->crl_output_path = in->crl_output_path;
+    out->crl_validity_seconds = in->crl_validity_seconds;
+    out->ca_key_id = in->key_label;
+    out->crl_issuer_cn = NULL;
     return KMS_CFG_OK;
 }
 

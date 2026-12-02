@@ -192,10 +192,16 @@ static int field_terminated(const char* s, size_t cap)
     return memchr(s, '\0', cap) != NULL;
 }
 
+static int is_clean_stage_char(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '=' ||
+           c == '.' || c == '-';
+}
+
 int kms_audit_event_is_whitelisted(const KmsAuditEvent* ev)
 {
     static const char* const WHITELIST[] = {
-        /* S6.1 事件（spec-6 §171 / sprint-6.1） */
+        /* S6.1/S6.2 事件（spec-6 §171 / sprint-6.1/6.2） */
         "CERT_ISSUE",
         "CERT_ISSUE_REGISTRY_FAIL",
         "CERT_QUERY",
@@ -222,12 +228,13 @@ int kms_audit_event_is_whitelisted(const KmsAuditEvent* ev)
     }
     if (!field_terminated(ev->serial, sizeof(ev->serial)) ||
         !field_terminated(ev->fingerprint_sha256, sizeof(ev->fingerprint_sha256)) ||
-        !field_terminated(ev->subject_cn, sizeof(ev->subject_cn)))
+        !field_terminated(ev->subject_cn, sizeof(ev->subject_cn)) || !field_terminated(ev->crl_stage, sizeof(ev->crl_stage)) ||
+        !field_terminated(ev->who, sizeof(ev->who)))
     {
         return 0;
     }
     if (!kms_audit_line_is_clean(ev->key_id) || !kms_audit_line_is_clean(ev->event) ||
-        !kms_audit_line_is_clean(ev->subject_cn))
+        !kms_audit_line_is_clean(ev->subject_cn) || !kms_audit_line_is_clean(ev->who))
     {
         return 0;
     }
@@ -242,6 +249,23 @@ int kms_audit_event_is_whitelisted(const KmsAuditEvent* ev)
     if (strchr(ev->subject_cn, '=') != NULL || strchr(ev->subject_cn, '\n') != NULL || strchr(ev->subject_cn, '\r') != NULL)
     {
         return 0;
+    }
+    if (strchr(ev->who, '=') != NULL || strchr(ev->who, '\n') != NULL || strchr(ev->who, '\r') != NULL)
+    {
+        return 0;
+    }
+    /* crl_stage: empty or allowed chars only */
+    for (size_t i = 0u; ev->crl_stage[i] != '\0'; ++i)
+    {
+        if (i >= sizeof(ev->crl_stage) - 1u)
+        {
+            return 0;
+        }
+        unsigned char c = (unsigned char)ev->crl_stage[i];
+        if (c < 0x20u || c > 0x7Eu || !is_clean_stage_char((char)c))
+        {
+            return 0;
+        }
     }
     /* serial/fp: 空或合法 hex */
     {
@@ -311,21 +335,40 @@ int kms_audit_log_write(KmsAuditLog* log, const KmsAuditEvent* ev)
     char serial[65];
     char fp[65];
     char subject_cn[257];
+    char crl_stage[32];
+    char who[257];
     memset(key_id, 0, sizeof(key_id));
     memset(event, 0, sizeof(event));
     memset(serial, 0, sizeof(serial));
     memset(fp, 0, sizeof(fp));
     memset(subject_cn, 0, sizeof(subject_cn));
+    memset(crl_stage, 0, sizeof(crl_stage));
+    memset(who, 0, sizeof(who));
     sanitize_field(key_id, sizeof(key_id), ev->key_id, KMS_SIGN_REQ_MAX_KEY_ID - 1u);
     sanitize_field(event, sizeof(event), ev->event, KMS_AUDIT_EVENT_MAX - 1u);
     sanitize_field(subject_cn, sizeof(subject_cn), ev->subject_cn, 256u);
+    sanitize_field(who, sizeof(who), ev->who, 256u);
+    /* crl_stage: only allowed chars */
+    {
+        size_t o = 0u;
+        for (size_t i = 0u; i < sizeof(ev->crl_stage) && ev->crl_stage[i] != '\0'; ++i)
+        {
+            char c = ev->crl_stage[i];
+            if (is_clean_stage_char(c) && o + 1u < sizeof(crl_stage))
+            {
+                crl_stage[o++] = c;
+            }
+        }
+        crl_stage[o] = '\0';
+    }
     if (!sanitize_hex_field(serial, sizeof(serial), ev->serial, 64u, 0))
     {
-        /* 非法 hex -> 清空并拒绝 */
         kms_mem_zeroize(serial, sizeof(serial));
         kms_mem_zeroize(key_id, sizeof(key_id));
         kms_mem_zeroize(event, sizeof(event));
         kms_mem_zeroize(subject_cn, sizeof(subject_cn));
+        kms_mem_zeroize(who, sizeof(who));
+        kms_mem_zeroize(crl_stage, sizeof(crl_stage));
         return KMS_AUDIT_ERR_INVALID;
     }
     if (!sanitize_hex_field(fp, sizeof(fp), ev->fingerprint_sha256, 64u, 0))
@@ -335,6 +378,8 @@ int kms_audit_log_write(KmsAuditLog* log, const KmsAuditEvent* ev)
         kms_mem_zeroize(key_id, sizeof(key_id));
         kms_mem_zeroize(event, sizeof(event));
         kms_mem_zeroize(subject_cn, sizeof(subject_cn));
+        kms_mem_zeroize(who, sizeof(who));
+        kms_mem_zeroize(crl_stage, sizeof(crl_stage));
         return KMS_AUDIT_ERR_INVALID;
     }
     if (fp[0] != '\0' && strlen(fp) != 64u)
@@ -344,14 +389,16 @@ int kms_audit_log_write(KmsAuditLog* log, const KmsAuditEvent* ev)
         kms_mem_zeroize(key_id, sizeof(key_id));
         kms_mem_zeroize(event, sizeof(event));
         kms_mem_zeroize(subject_cn, sizeof(subject_cn));
+        kms_mem_zeroize(who, sizeof(who));
+        kms_mem_zeroize(crl_stage, sizeof(crl_stage));
         return KMS_AUDIT_ERR_INVALID;
     }
 
     char line[KMS_AUDIT_LINE_MAX];
     int n = snprintf(line, sizeof(line),
-                     "ts=%lu event=%s op=%d result=%d session=%lu object=%lu key_id=%s serial=%s fp=%s subject_cn=%s\n",
-                     ev->timestamp_ms, event, ev->op, ev->result_code, ev->session, ev->object_handle, key_id, serial,
-                     fp, subject_cn);
+                     "ts=%lu event=%s op=%d result=%d session=%lu object=%lu key_id=%s serial=%s fp=%s subject_cn=%s crl_number=%lu crl_stage=%s who=%s\n",
+                     ev->timestamp_ms, event, ev->op, ev->result_code, ev->session, ev->object_handle, key_id, serial, fp,
+                     subject_cn, ev->crl_number, crl_stage, who);
     if (n <= 0 || (size_t)n >= sizeof(line))
     {
         kms_mem_zeroize(line, sizeof(line));
@@ -376,6 +423,8 @@ int kms_audit_log_write(KmsAuditLog* log, const KmsAuditEvent* ev)
     kms_mem_zeroize(serial, sizeof(serial));
     kms_mem_zeroize(fp, sizeof(fp));
     kms_mem_zeroize(subject_cn, sizeof(subject_cn));
+    kms_mem_zeroize(crl_stage, sizeof(crl_stage));
+    kms_mem_zeroize(who, sizeof(who));
     if (wrote != (size_t)n || close_rc != 0)
     {
         return KMS_AUDIT_ERR_IO;

@@ -10,13 +10,15 @@
 
 ## doing（实现中）
 
-### 阶段 6：前置接口服务（S6.2，契约已冻结）
-- F6-05 吊销登记与状态流转 — 当前动作：实现吊销状态机/审计/并发控制 — 证据：—
-- F6-06 CRL 生成与发布 — 当前动作：实现 crl_publish/state sidecar/5步事务/恢复 — 证据：—
-- F6-07 配置/ACL/审计/运维扩展 — 当前动作：S6.2收口（crl/ops/who(CN)等），S6.1部分已验收PASS — 证据：—
-- F6-08 测试、验收与文档收口 — 当前动作：S6.2测试/验收脚本/文档收口 — 证据：—
+（无）
 
 ## done（已完成）
+
+### 阶段 6：前置接口服务（S6.2）
+- F6-05 吊销登记与状态流转 — 证据：文件 tests/integration/test_cert_revoke.c
+- F6-06 CRL 生成与发布 — 证据：产物 src/crl_publish.c
+- F6-07 配置/ACL/审计/运维扩展 — 证据：文件 tests/unit/test_config_crl_ops.c
+- F6-08 测试、验收与文档收口 — 证据：产物 tests/acceptance/acceptance.sh
 
 ### 阶段 6：前置接口服务（S6.1）
 - F6-01 前置接口服务统一调度 — 证据：产物 src/rest_server.c

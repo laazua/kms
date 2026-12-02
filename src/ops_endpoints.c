@@ -8,6 +8,7 @@
 #include "ops_endpoints.h"
 
 #include "cert_registry.h"
+#include "crl_publish.h"
 #include "pkcs11.h"
 
 #include <stdio.h>
@@ -256,19 +257,44 @@ int kms_ops_registry_status(const char* cert_registry_path, const char* crl_outp
         }
         else
         {
-            /* 读取失败时保持 0/false，不暴露内部路径 */
             out->registry_effective_count = 0u;
             out->registry_warning = 0;
+        }
+
+        KmsCrlState st;
+        char serr[128];
+        if (kms_crl_state_read(cert_registry_path, &st, serr, sizeof(serr)) == KMS_CRL_PUB_OK)
+        {
+            out->crl_number = (unsigned long)st.crl_number;
+            out->pending_crl_number = (unsigned long)(st.has_pending ? st.pending_crl_number : 0u);
+            out->crl_publish_pending = st.has_pending ? 1 : 0;
+            out->crl_stale = st.stale ? 1 : 0;
+            (void)snprintf(out->last_crl_this_update, sizeof(out->last_crl_this_update), "%s", st.last_this_update);
+            (void)snprintf(out->last_crl_next_update, sizeof(out->last_crl_next_update), "%s", st.last_next_update);
         }
     }
 
     if (crl_output_path != NULL && crl_output_path[0] != '\0')
     {
-        struct stat st;
-        if (stat(crl_output_path, &st) == 0)
+        struct stat stf;
+        if (stat(crl_output_path, &stf) == 0)
         {
             out->crl_output_exists = 1;
             out->crl_output_readable = (access(crl_output_path, R_OK) == 0) ? 1 : 0;
+            if (stf.st_size >= (off_t)KMS_CRL_PUB_WARN_DER)
+            {
+                out->crl_warning = 1;
+            }
+            else
+            {
+                out->crl_warning = 0;
+            }
+        }
+        else
+        {
+            out->crl_output_exists = 0;
+            out->crl_output_readable = 0;
+            out->crl_warning = 0;
         }
     }
     return KMS_OPS_OK;

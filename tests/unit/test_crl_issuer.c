@@ -287,6 +287,118 @@ static void test_perf_1000(void)
     printf("PASS test_perf_1000\n");
 }
 
+static void test_v2_hex_serial_and_uint64(void)
+{
+    Fixture f;
+    fixture_init(&f);
+    KmsCrlParamsV2 p2;
+    memset(&p2, 0, sizeof(p2));
+    p2.issuer_cn = "KMS Sub CA";
+    p2.crl_number = (uint64_t)0x100000000ULL; /* > LONG_MAX on 32-bit long */
+    p2.validity_days = 30;
+    p2.key_algorithm = KMS_KEY_ALG_RSA;
+    KmsRevokedEntryV2 rev[1];
+    memset(rev, 0, sizeof(rev));
+    rev[0].serial_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    rev[0].revocation_time = "260101000000Z";
+    rev[0].reason_code = 1;
+    X509_CRL* crl = NULL;
+    int rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_OK && crl != NULL, "v2 issue ok");
+    ASSERT(X509_CRL_verify(crl, f.ca_pubkey) == 1, "v2 verify ok");
+    ASN1_INTEGER* num = (ASN1_INTEGER*)X509_CRL_get_ext_d2i(crl, NID_crl_number, NULL, NULL);
+    ASSERT(num != NULL, "crl number ext");
+    ASN1_INTEGER_free(num);
+    X509_CRL_free(crl);
+
+    /* invalid serials */
+    KmsRevokedEntryV2 bad;
+    memset(&bad, 0, sizeof(bad));
+    bad.revocation_time = "260101000000Z";
+    bad.reason_code = -1;
+    bad.serial_hex = "";
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, &bad, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "empty serial rejected");
+    bad.serial_hex = "0x1234";
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, &bad, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "0x prefix rejected");
+    bad.serial_hex = "0X1234";
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, &bad, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "0X prefix rejected");
+    bad.serial_hex = "zz";
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, &bad, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "non-hex rejected");
+    bad.serial_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"; /* 65 */
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, &bad, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "too long serial rejected");
+    bad.serial_hex = "01";
+    bad.revocation_time = NULL;
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, &bad, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "null revocation_time rejected");
+    bad.revocation_time = "";
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, &bad, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "empty revocation_time rejected");
+
+    /* invalid params / args */
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, NULL, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "null params");
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, rev, 1u, NULL);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "null out");
+    rc = kms_crl_issue_v2(CK_INVALID_HANDLE, f.meta.private_handle, &p2, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "bad session");
+    rc = kms_crl_issue_v2(f.session, CK_INVALID_OBJECT_HANDLE, &p2, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "bad key handle");
+    KmsCrlParamsV2 pbad = p2;
+    pbad.issuer_cn = NULL;
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &pbad, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "null issuer");
+    pbad = p2;
+    pbad.issuer_cn = "";
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &pbad, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "empty issuer");
+    pbad = p2;
+    pbad.validity_days = 0;
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &pbad, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "bad validity");
+    pbad = p2;
+    pbad.key_algorithm = 99;
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &pbad, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "bad alg");
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, NULL, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_INVALID, "null revoked with count");
+
+    /* valid: no revoked entries, reason_code -1 */
+    KmsRevokedEntryV2 rev2[1];
+    memset(rev2, 0, sizeof(rev2));
+    rev2[0].serial_hex = "ff";
+    rev2[0].revocation_time = "260101000000Z";
+    rev2[0].reason_code = -1;
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, rev2, 1u, &crl);
+    ASSERT(rc == KMS_CRL_OK && crl != NULL, "v2 no reason ok");
+    X509_CRL_free(crl);
+    crl = NULL;
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, NULL, 0u, &crl);
+    ASSERT(rc == KMS_CRL_OK && crl != NULL, "v2 empty revoked ok");
+    X509_CRL_free(crl);
+    crl = NULL;
+
+    /* failure injection on v2 */
+    kms_stub_set_rv("C_Sign", CKR_GENERAL_ERROR);
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_PKCS11, "v2 sign general fail");
+    kms_stub_set_rv("C_Sign", CKR_BUFFER_TOO_SMALL);
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_BUF, "v2 sign buf fail");
+    kms_stub_set_rv("C_Sign", CKR_OK);
+    kms_mem_inject_lock_failure(1);
+    rc = kms_crl_issue_v2(f.session, f.meta.private_handle, &p2, rev, 1u, &crl);
+    ASSERT(rc == KMS_CRL_ERR_ALLOC, "v2 lock fail");
+    kms_mem_inject_lock_failure(0);
+
+    fixture_cleanup(&f);
+    printf("PASS test_v2_hex_serial_and_uint64\n");
+}
+
 int main(void)
 {
     test_issue_verify_fields_and_export();
@@ -295,6 +407,7 @@ int main(void)
     test_ckrv_zeroize_and_leaks();
     test_invalid_args();
     test_perf_1000();
+    test_v2_hex_serial_and_uint64();
     printf("test_crl_issuer 全部通过\n");
     return 0;
 }

@@ -19,7 +19,7 @@
 #define KMS_AUDIT_ERR_INVALID (-1)
 #define KMS_AUDIT_ERR_IO (-2)
 #define KMS_AUDIT_ERR_NOMEM (-3)
-#define KMS_AUDIT_LINE_MAX 1024u
+#define KMS_AUDIT_LINE_MAX 1536u
 #define KMS_AUDIT_PATH_MAX 512u
 #define KMS_AUDIT_EVENT_MAX 32u
 
@@ -46,9 +46,13 @@ typedef struct KmsAuditEvent
     char key_id[KMS_SIGN_REQ_MAX_KEY_ID]; /* 密钥标识（非密钥材料） */
     char event[KMS_AUDIT_EVENT_MAX];      /* 事件名，如 sign/issue/ops/failover/config */
     /* S6.1 追加：公开非敏感证书元数据 */
-    char serial[65];              /* hex [0-9a-fA-F], 长度 0-64 */
-    char fingerprint_sha256[65];  /* hex [0-9a-fA-F], 长度 0 或 64 */
-    char subject_cn[257];         /* 清洗后的证书 Subject CN，长度 0-256 */
+    char serial[65];             /* hex [0-9a-fA-F], 长度 0-64 */
+    char fingerprint_sha256[65]; /* hex [0-9a-fA-F], 长度 0 或 64 */
+    char subject_cn[257];        /* 清洗后的证书 Subject CN，长度 0-256 */
+    /* S6.2 追加：CRL/吊销公开元数据 */
+    unsigned long crl_number; /* 0 表示不适用 */
+    char crl_stage[32];       /* 空字符串表示不适用；仅允许 [A-Za-z0-9_=.-] 与空 */
+    char who[257];            /* 请求方身份 CN（mTLS peer subject CN），清洗后；空字符串表示不适用 */
 } KmsAuditEvent;
 
 typedef struct KmsAuditLog

@@ -9,6 +9,7 @@
 
 #include "mem_guard.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -17,6 +18,7 @@
 #include <strings.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 struct KmsCertRegistry
@@ -1167,6 +1169,424 @@ int kms_cert_registry_warning(KmsCertRegistry* reg, int* out_warn, char* err, si
     {
         *out_warn = 1;
     }
+    return KMS_CERT_REG_OK;
+}
+
+static int is_hex_char_local(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static int is_hex_serial(const char* s)
+{
+    if (s == NULL)
+    {
+        return 0;
+    }
+    size_t n = strlen(s);
+    if (n == 0u || n > KMS_CERT_REG_SERIAL_HEX_MAX)
+    {
+        return 0;
+    }
+    for (size_t i = 0u; i < n; ++i)
+    {
+        if (!is_hex_char_local((char)s[i]))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int parse_utc_iso8601(const char* s)
+{
+    if (s == NULL || strlen(s) != 20u)
+    {
+        return -1;
+    }
+    /* YYYY-MM-DDTHH:MM:SSZ */
+    for (int i = 0; i < 20; ++i)
+    {
+        char c = s[i];
+        if (i == 4 || i == 7)
+        {
+            if (c != '-')
+                return -1;
+        }
+        else if (i == 10)
+        {
+            if (c != 'T')
+                return -1;
+        }
+        else if (i == 13 || i == 16)
+        {
+            if (c != ':')
+                return -1;
+        }
+        else if (i == 19)
+        {
+            if (c != 'Z')
+                return -1;
+        }
+        else if (!isdigit((unsigned char)c))
+        {
+            return -1;
+        }
+    }
+    int year = atoi(s);
+    int mon = atoi(s + 5);
+    int day = atoi(s + 8);
+    int hh = atoi(s + 11);
+    int mm = atoi(s + 14);
+    int ss = atoi(s + 17);
+    if (year < 1970 || mon < 1 || mon > 12 || day < 1 || day > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 ||
+        ss > 60)
+    {
+        return -1;
+    }
+    return 0;
+}
+
+static void now_utc_iso8601(char out[32])
+{
+    time_t now = time(NULL);
+    struct tm g;
+    memset(&g, 0, sizeof(g));
+    if (gmtime_r(&now, &g) != NULL)
+    {
+        char tmp[64];
+        int n = snprintf(tmp, sizeof(tmp), "%04d-%02d-%02dT%02d:%02d:%02dZ", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday,
+                         g.tm_hour, g.tm_min, g.tm_sec);
+        if (n > 0 && n < (int)sizeof(tmp))
+        {
+            (void)snprintf(out, 32u, "%.31s", tmp);
+        }
+        else
+        {
+            (void)snprintf(out, 32u, "1970-01-01T00:00:00Z");
+        }
+    }
+    else
+    {
+        (void)snprintf(out, 32u, "1970-01-01T00:00:00Z");
+    }
+}
+
+static int cert_record_copy(KmsCertRecord* dst, const KmsCertRecord* src)
+{
+    if (dst == NULL || src == NULL)
+    {
+        return -1;
+    }
+    *dst = *src;
+    dst->cert_der_b64 = NULL;
+    dst->cert_der_b64_len = 0u;
+    if (src->cert_der_b64 != NULL)
+    {
+        size_t n = strlen(src->cert_der_b64);
+        dst->cert_der_b64 = (char*)malloc(n + 1u);
+        if (dst->cert_der_b64 == NULL)
+        {
+            return -1;
+        }
+        memcpy(dst->cert_der_b64, src->cert_der_b64, n + 1u);
+        dst->cert_der_b64_len = n;
+    }
+    return 0;
+}
+
+int kms_cert_registry_revoke(KmsCertRegistry* reg, const char* serial, int reason, const char* revoked_at_utc, char* err,
+                             size_t err_cap)
+{
+    if (reg == NULL || serial == NULL)
+    {
+        set_err(err, err_cap, "invalid args");
+        return KMS_CERT_REG_ERR_INVALID;
+    }
+    if (!is_hex_serial(serial))
+    {
+        set_err(err, err_cap, "invalid serial");
+        return KMS_CERT_REG_ERR_INVALID;
+    }
+    if (reason < KMS_CERT_REG_REASON_UNSPECIFIED || reason > KMS_CERT_REG_REASON_CERTIFICATE_HOLD)
+    {
+        set_err(err, err_cap, "invalid reason");
+        return KMS_CERT_REG_ERR_INVALID;
+    }
+    char revoked_at[32];
+    revoked_at[0] = '\0';
+    if (revoked_at_utc != NULL && revoked_at_utc[0] != '\0')
+    {
+        if (parse_utc_iso8601(revoked_at_utc) != 0)
+        {
+            set_err(err, err_cap, "invalid revoked_at");
+            return KMS_CERT_REG_ERR_INVALID;
+        }
+        (void)snprintf(revoked_at, sizeof(revoked_at), "%s", revoked_at_utc);
+    }
+    else
+    {
+        now_utc_iso8601(revoked_at);
+    }
+
+    int fd = open(reg->path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0)
+    {
+        set_err(err, err_cap, "open failed");
+        return KMS_CERT_REG_ERR_IO;
+    }
+    (void)fchmod(fd, 0600);
+    if (flock(fd, LOCK_EX) != 0)
+    {
+        close(fd);
+        set_err(err, err_cap, "lock failed");
+        return KMS_CERT_REG_ERR_IO;
+    }
+
+    RecList list = {0};
+    char lerr[128];
+    int lrc = load_records(reg, &list, NULL, lerr, sizeof(lerr));
+    if (lrc != KMS_CERT_REG_OK)
+    {
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, lrc == KMS_CERT_REG_ERR_CORRUPT ? "registry corrupt" : "registry read failed");
+        return lrc;
+    }
+
+    int latest = -1;
+    for (size_t i = 0u; i < list.count; ++i)
+    {
+        if (strcmp(list.items[i].rec.serial, serial) == 0)
+        {
+            latest = (int)i;
+            /* keep scanning to get latest */
+        }
+    }
+    if (latest < 0)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "not found");
+        return KMS_CERT_REG_ERR_NOT_FOUND;
+    }
+    {
+        int is_latest = 1;
+        for (size_t j = (size_t)latest + 1u; j < list.count; ++j)
+        {
+            if (strcmp(list.items[j].rec.serial, serial) == 0)
+            {
+                is_latest = 0;
+                break;
+            }
+        }
+        if (!is_latest)
+        {
+            /* find true latest */
+            for (size_t j = list.count; j > 0u; --j)
+            {
+                if (strcmp(list.items[j - 1u].rec.serial, serial) == 0)
+                {
+                    latest = (int)(j - 1u);
+                    break;
+                }
+            }
+        }
+    }
+
+    KmsCertRecord* cur = &list.items[(size_t)latest].rec;
+    if (strcmp(cur->status, "revoked") == 0)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "already revoked");
+        return KMS_CERT_REG_ERR_ALREADY_REVOKED;
+    }
+    if (strcmp(cur->status, "active") != 0)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "not active");
+        return KMS_CERT_REG_ERR_NOT_ACTIVE;
+    }
+
+    KmsCertRecord revoked;
+    if (cert_record_copy(&revoked, cur) != 0)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "oom");
+        return KMS_CERT_REG_ERR_IO;
+    }
+    (void)snprintf(revoked.status, sizeof(revoked.status), "revoked");
+    (void)snprintf(revoked.revoked_at, sizeof(revoked.revoked_at), "%s", revoked_at);
+    revoked.revoke_reason = reason;
+
+    char line[KMS_CERT_REG_RECORD_MAX + 2u];
+    int n = record_to_json(&revoked, line, KMS_CERT_REG_RECORD_MAX + 1u);
+    kms_cert_record_free(&revoked);
+    if (n <= 0 || (size_t)n > KMS_CERT_REG_RECORD_MAX)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "record too large");
+        return KMS_CERT_REG_ERR_INVALID;
+    }
+    size_t line_len = (size_t)n;
+    line[line_len] = '\n';
+    line[line_len + 1u] = '\0';
+    line_len += 1u;
+
+    struct stat st;
+    if (fstat(fd, &st) != 0)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "stat failed");
+        return KMS_CERT_REG_ERR_IO;
+    }
+    size_t fsize = (st.st_size < 0) ? 0u : (size_t)st.st_size;
+    if (fsize >= KMS_CERT_REG_FILE_MAX)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "registry full");
+        return KMS_CERT_REG_ERR_FULL;
+    }
+
+    if (lseek(fd, 0, SEEK_END) < 0)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "seek failed");
+        return KMS_CERT_REG_ERR_IO;
+    }
+    ssize_t wr = write(fd, line, line_len);
+    if (wr < 0 || (size_t)wr != line_len)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "write failed");
+        return KMS_CERT_REG_ERR_IO;
+    }
+    if (fsync(fd) != 0)
+    {
+        reclist_free(&list);
+        (void)flock(fd, LOCK_UN);
+        close(fd);
+        set_err(err, err_cap, "fsync failed");
+        return KMS_CERT_REG_ERR_IO;
+    }
+
+    reclist_free(&list);
+    (void)flock(fd, LOCK_UN);
+    close(fd);
+    return KMS_CERT_REG_OK;
+}
+
+int kms_cert_registry_list_revoked(KmsCertRegistry* reg, KmsCertRecord* out_items, size_t cap, size_t* out_count,
+                                   size_t* out_total, char* err, size_t err_cap)
+{
+    if (reg == NULL || out_count == NULL || out_total == NULL)
+    {
+        set_err(err, err_cap, "invalid args");
+        return KMS_CERT_REG_ERR_INVALID;
+    }
+    if (cap > 0u && out_items == NULL)
+    {
+        set_err(err, err_cap, "invalid args");
+        return KMS_CERT_REG_ERR_INVALID;
+    }
+    *out_count = 0u;
+    *out_total = 0u;
+
+    int fd = open(reg->path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+    {
+        if (errno == ENOENT)
+        {
+            return KMS_CERT_REG_OK;
+        }
+        set_err(err, err_cap, "open failed");
+        return KMS_CERT_REG_ERR_IO;
+    }
+    if (flock(fd, LOCK_SH) != 0)
+    {
+        close(fd);
+        set_err(err, err_cap, "lock failed");
+        return KMS_CERT_REG_ERR_IO;
+    }
+    RecList list = {0};
+    char lerr[128];
+    int lrc = load_records(reg, &list, NULL, lerr, sizeof(lerr));
+    (void)flock(fd, LOCK_UN);
+    close(fd);
+    if (lrc != KMS_CERT_REG_OK)
+    {
+        reclist_free(&list);
+        set_err(err, err_cap, lrc == KMS_CERT_REG_ERR_CORRUPT ? "registry corrupt" : "registry read failed");
+        return lrc;
+    }
+
+    /* total revoked latest records */
+    size_t total = 0u;
+    for (size_t i = 0u; i < list.count; ++i)
+    {
+        int latest = 1;
+        for (size_t j = i + 1u; j < list.count; ++j)
+        {
+            if (strcmp(list.items[j].rec.serial, list.items[i].rec.serial) == 0)
+            {
+                latest = 0;
+                break;
+            }
+        }
+        if (latest && strcmp(list.items[i].rec.status, "revoked") == 0)
+        {
+            total++;
+        }
+    }
+    *out_total = total;
+
+    size_t emitted = 0u;
+    for (size_t i = 0u; i < list.count && emitted < cap; ++i)
+    {
+        int latest = 1;
+        for (size_t j = i + 1u; j < list.count; ++j)
+        {
+            if (strcmp(list.items[j].rec.serial, list.items[i].rec.serial) == 0)
+            {
+                latest = 0;
+                break;
+            }
+        }
+        if (!latest)
+        {
+            continue;
+        }
+        if (strcmp(list.items[i].rec.status, "revoked") != 0)
+        {
+            continue;
+        }
+        KmsCertRecord* src = &list.items[i].rec;
+        KmsCertRecord* dst = &out_items[emitted];
+        memset(dst, 0, sizeof(*dst));
+        *dst = *src;
+        dst->cert_der_b64 = NULL;
+        dst->cert_der_b64_len = 0u;
+        emitted++;
+    }
+    *out_count = emitted;
+    reclist_free(&list);
     return KMS_CERT_REG_OK;
 }
 

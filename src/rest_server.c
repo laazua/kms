@@ -14,7 +14,9 @@
 #include "audit_log.h"
 #include "cert_acl.h"
 #include "cert_registry.h"
+#include "crl_publish.h"
 #include "ip_acl.h"
+#include "key_manager.h"
 #include "mem_guard.h"
 #include "session_pool.h"
 #include "sign_request.h"
@@ -139,6 +141,16 @@ static const char* wire_err_name(int rc)
         return "registry_full";
     case KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT:
         return "registry_corrupt";
+    case KMS_SIGN_REQ_ERR_ALREADY_REVOKED:
+        return "cert_already_revoked";
+    case KMS_SIGN_REQ_ERR_NOT_ACTIVE:
+        return "cert_not_active";
+    case KMS_SIGN_REQ_ERR_CRL_PUBLISH:
+        return "crl_publish_failed";
+    case KMS_SIGN_REQ_ERR_CRL_STATE:
+        return "crl_state_write";
+    case KMS_SIGN_REQ_ERR_CRL_TOO_LARGE:
+        return "crl_too_large";
     default:
         return "invalid";
     }
@@ -171,7 +183,7 @@ static unsigned long now_ms(void)
 
 static void audit_emit(KmsAuditLog* audit, int event_code, const char* event, int op, int result_code,
                        unsigned long session, const char* key_id, const char* serial, const char* fp,
-                       const char* subject_cn)
+                       const char* subject_cn, unsigned long crl_number, const char* crl_stage, const char* who)
 {
     if (audit == NULL || audit->path[0] == '\0')
     {
@@ -185,6 +197,7 @@ static void audit_emit(KmsAuditLog* audit, int event_code, const char* event, in
     ev.result_code = result_code;
     ev.session = session;
     ev.object_handle = 0ul;
+    ev.crl_number = crl_number;
     if (key_id != NULL)
     {
         (void)snprintf(ev.key_id, sizeof(ev.key_id), "%s", key_id);
@@ -204,6 +217,14 @@ static void audit_emit(KmsAuditLog* audit, int event_code, const char* event, in
     if (subject_cn != NULL)
     {
         (void)snprintf(ev.subject_cn, sizeof(ev.subject_cn), "%s", subject_cn);
+    }
+    if (crl_stage != NULL)
+    {
+        (void)snprintf(ev.crl_stage, sizeof(ev.crl_stage), "%s", crl_stage);
+    }
+    if (who != NULL)
+    {
+        (void)snprintf(ev.who, sizeof(ev.who), "%s", who);
     }
     (void)kms_audit_log_write(audit, &ev);
 }
@@ -303,7 +324,9 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
     KmsCertRegistry* registry = NULL;
     KmsAuditLog audit;
     int audit_active = 0;
+    char peer_cn[257];
     int rc;
+    peer_cn[0] = '\0';
 
     memset(&audit, 0, sizeof(audit));
     if (cfg->audit_log_path != NULL && cfg->audit_log_path[0] != '\0')
@@ -412,9 +435,30 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
             set_err(err, err_cap, "证书访问控制拒绝");
             goto fail;
         }
+        /* 提取 peer CN 供审计 who */
+        {
+            int nidx = X509_NAME_get_index_by_NID(X509_get_subject_name(peer), NID_commonName, -1);
+            if (nidx >= 0)
+            {
+                X509_NAME_ENTRY* ne = X509_NAME_get_entry(X509_get_subject_name(peer), nidx);
+                ASN1_STRING* nd = ne ? X509_NAME_ENTRY_get_data(ne) : NULL;
+                if (nd != NULL)
+                {
+                    unsigned char* utf8 = NULL;
+                    int un = ASN1_STRING_to_UTF8(&utf8, nd);
+                    if (un > 0 && utf8 != NULL)
+                    {
+                        size_t cpy = (size_t)un < 256u ? (size_t)un : 256u;
+                        memcpy(peer_cn, utf8, cpy);
+                        peer_cn[cpy] = '\0';
+                        OPENSSL_free(utf8);
+                    }
+                }
+            }
+        }
     }
 
-    /* ---- 5. 打开注册表（op 2/3/4 需要；其他可选但打开无害） ---- */
+    /* ---- 5. 打开注册表（op 2/3/4/5/6 需要；其他可选但打开无害） ---- */
     if (cfg->cert_registry_path != NULL && cfg->cert_registry_path[0] != '\0')
     {
         int rrc = kms_cert_registry_open(cfg->cert_registry_path, &registry, audit_active ? &audit : NULL, err, err_cap);
@@ -426,8 +470,35 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         }
     }
 
+    /* S6.2: op6 恢复钩子 */
+    if (req.op == KMS_SIGN_OP_CRL_PUBLISH && cfg->cert_registry_path != NULL && cfg->crl_output_path != NULL)
+    {
+        KmsCrlState rec_st;
+        int recovered = 0;
+        char recovery[64];
+        recovery[0] = '\0';
+        char rerr[128];
+        int lrrc = kms_crl_state_load_recover(cfg->cert_registry_path, cfg->crl_output_path, &rec_st, &recovered, recovery,
+                                              sizeof(recovery), rerr, sizeof(rerr));
+        if (lrrc == KMS_CRL_PUB_OK && recovered && audit_active)
+        {
+            unsigned long rn = rec_st.has_pending ? (unsigned long)rec_st.pending_crl_number : (unsigned long)rec_st.crl_number;
+            /* recovery 已清 pending；用 crl_number */
+            rn = (unsigned long)rec_st.crl_number;
+            audit_emit(&audit, KMS_AUDIT_EVT_CRL_PUBLISH_RECOVERED, "CRL_PUBLISH_RECOVERED", 6, 0, 0ul, "", "", "", "", rn,
+                       recovery, "");
+        }
+        /* 恢复幂等：失败不阻断主流程？契约未明确；保持可控失败 */
+        if (lrrc != KMS_CRL_PUB_OK)
+        {
+            rc = KMS_SIGN_REQ_ERR_CRL_STATE;
+            set_err(err, err_cap, "crl state recover failed");
+            goto fail;
+        }
+    }
+
     /* ---- 6. 会话池获取 + 业务 dispatch ---- */
-    if (req.op == KMS_SIGN_OP_SIGN || req.op == KMS_SIGN_OP_ISSUE)
+    if (req.op == KMS_SIGN_OP_SIGN || req.op == KMS_SIGN_OP_ISSUE || req.op == KMS_SIGN_OP_CRL_PUBLISH)
     {
         rc = kms_pool_acquire(&session);
         if (rc != KMS_ERR_POOL_OK)
@@ -439,7 +510,31 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         session_held = 1;
     }
 
-    rc = kms_sign_request_handle(session, registry, &req, &resp, err, err_cap);
+    {
+        KmsSignDispatchCtx dctx;
+        memset(&dctx, 0, sizeof(dctx));
+        dctx.session = session;
+        dctx.registry = registry;
+        dctx.cert_registry_path = cfg->cert_registry_path;
+        dctx.crl_output_path = cfg->crl_output_path;
+        dctx.crl_validity_seconds = cfg->crl_validity_seconds;
+        dctx.ca_key_id = cfg->ca_key_id;
+        dctx.ca_key_algorithm = 0;
+        dctx.issuer_cn = cfg->crl_issuer_cn;
+        dctx.audit = audit_active ? &audit : NULL;
+        if (req.op == KMS_SIGN_OP_CRL_PUBLISH && dctx.ca_key_id != NULL && dctx.ca_key_id[0] != '\0' &&
+            session != CK_INVALID_HANDLE)
+        {
+            KmsKeyMeta km;
+            memset(&km, 0, sizeof(km));
+            if (kms_key_find_by_label(session, dctx.ca_key_id, &km) == KMS_KEY_OK)
+            {
+                dctx.ca_key_algorithm = km.algorithm;
+                kms_key_meta_free(&km);
+            }
+        }
+        rc = kms_sign_request_handle_ctx(&dctx, &req, &resp, err, err_cap);
+    }
 
     /* ---- 7. 审计记录 ---- */
     if (audit_active)
@@ -449,9 +544,6 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         {
             if (rc == KMS_SIGN_REQ_OK)
             {
-                /* 记录 CERT_ISSUE：从响应证书提取元数据不可直接得；从 registry 查? 简化：记 key_id，serial/fp/cn 留空由 registry 记录? 
-                 * 更好：从 resp.cert_der 解析。 */
-                /* 解析 DER 获取元数据 */
                 const unsigned char* p = resp.cert_der;
                 X509* x = d2i_X509(NULL, &p, (long)resp.cert_der_len);
                 char serial[65] = {0};
@@ -516,8 +608,8 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
                     }
                     X509_free(x);
                 }
-                audit_emit(&audit, KMS_AUDIT_EVT_CERT_ISSUE, "CERT_ISSUE", 2, 0, (unsigned long)session, req.key_id,
-                           serial, fp, cn);
+                audit_emit(&audit, KMS_AUDIT_EVT_CERT_ISSUE, "CERT_ISSUE", 2, 0, (unsigned long)session, req.key_id, serial,
+                           fp, cn, 0ul, "", "");
             }
             else if (rc == KMS_SIGN_REQ_ERR_REGISTRY_WRITE)
             {
@@ -526,18 +618,111 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
                 char cn[257] = {0};
                 parse_registry_write_err(err, serial, sizeof(serial), fp, sizeof(fp), cn, sizeof(cn));
                 audit_emit(&audit, KMS_AUDIT_EVT_CERT_ISSUE_REGISTRY_FAIL, "CERT_ISSUE_REGISTRY_FAIL", 2,
-                           KMS_SIGN_REQ_ERR_REGISTRY_WRITE, (unsigned long)session, req.key_id, serial, fp, cn);
+                           KMS_SIGN_REQ_ERR_REGISTRY_WRITE, (unsigned long)session, req.key_id, serial, fp, cn, 0ul, "", "");
             }
         }
         else if (req.op == KMS_SIGN_OP_CERT_QUERY)
         {
             const char* serial = req.has_serial ? req.serial : "";
             const char* fp = req.has_fingerprint ? req.fingerprint_sha256 : "";
-            audit_emit(&audit, KMS_AUDIT_EVT_CERT_QUERY, "CERT_QUERY", 3, a_result, 0ul, "", serial, fp, "");
+            audit_emit(&audit, KMS_AUDIT_EVT_CERT_QUERY, "CERT_QUERY", 3, a_result, 0ul, "", serial, fp, "", 0ul, "", "");
         }
         else if (req.op == KMS_SIGN_OP_CERT_LIST)
         {
-            audit_emit(&audit, KMS_AUDIT_EVT_CERT_LIST, "CERT_LIST", 4, a_result, 0ul, "", "", "", "");
+            audit_emit(&audit, KMS_AUDIT_EVT_CERT_LIST, "CERT_LIST", 4, a_result, 0ul, "", "", "", "", 0ul, "", "");
+        }
+        else if (req.op == KMS_SIGN_OP_CERT_REVOKE)
+        {
+            char reason_stage[32];
+            (void)snprintf(reason_stage, sizeof(reason_stage), "reason=%d", req.has_revoke_reason ? req.revoke_reason : 0);
+            const char* serial = req.has_serial ? req.serial : "";
+            char subject_cn[257];
+            char fp[65];
+            subject_cn[0] = '\0';
+            fp[0] = '\0';
+            if (registry != NULL && req.has_serial)
+            {
+                KmsCertRecord rec;
+                memset(&rec, 0, sizeof(rec));
+                char qerr[128];
+                if (kms_cert_registry_query(registry, req.serial, NULL, &rec, qerr, sizeof(qerr)) == KMS_CERT_REG_OK)
+                {
+                    (void)snprintf(subject_cn, sizeof(subject_cn), "%s", rec.subject_cn);
+                    (void)snprintf(fp, sizeof(fp), "%s", rec.fingerprint_sha256);
+                }
+                kms_cert_record_free(&rec);
+            }
+            audit_emit(&audit, KMS_AUDIT_EVT_CERT_REVOKE, "CERT_REVOKE", 5, a_result, 0ul, "", serial, fp, subject_cn, 0ul,
+                       reason_stage, peer_cn);
+            if (rc == KMS_SIGN_REQ_OK && cfg->cert_registry_path != NULL)
+            {
+                char serr[128];
+                (void)kms_crl_state_mark_stale(cfg->cert_registry_path, serr, sizeof(serr));
+            }
+        }
+        else if (req.op == KMS_SIGN_OP_CRL_PUBLISH)
+        {
+            unsigned long crl_num = 0ul;
+            const char* stage = "fail_step1";
+            if (rc == KMS_SIGN_REQ_OK)
+            {
+                stage = "finalized";
+                /* parse crl_number from response json */
+                if (resp.json_body != NULL)
+                {
+                    const char* p = strstr(resp.json_body, "\"crl_number\":");
+                    if (p != NULL)
+                    {
+                        p += strlen("\"crl_number\":");
+                        crl_num = strtoul(p, NULL, 10);
+                    }
+                }
+            }
+            else if (rc == KMS_SIGN_REQ_ERR_CRL_STATE)
+            {
+                stage = "fail_step5";
+                if (cfg->cert_registry_path != NULL)
+                {
+                    KmsCrlState st;
+                    char serr[128];
+                    if (kms_crl_state_read(cfg->cert_registry_path, &st, serr, sizeof(serr)) == KMS_CRL_PUB_OK)
+                    {
+                        crl_num = (unsigned long)st.crl_number;
+                    }
+                }
+            }
+            else if (rc == KMS_SIGN_REQ_ERR_CRL_TOO_LARGE)
+            {
+                stage = "fail_step2";
+                if (cfg->cert_registry_path != NULL)
+                {
+                    KmsCrlState st;
+                    char serr[128];
+                    if (kms_crl_state_read(cfg->cert_registry_path, &st, serr, sizeof(serr)) == KMS_CRL_PUB_OK && st.has_pending)
+                    {
+                        crl_num = (unsigned long)st.pending_crl_number;
+                    }
+                }
+            }
+            else if (rc == KMS_SIGN_REQ_ERR_CRL_PUBLISH)
+            {
+                stage = "fail_step2";
+                if (cfg->cert_registry_path != NULL)
+                {
+                    KmsCrlState st;
+                    char serr[128];
+                    if (kms_crl_state_read(cfg->cert_registry_path, &st, serr, sizeof(serr)) == KMS_CRL_PUB_OK && st.has_pending)
+                    {
+                        crl_num = (unsigned long)st.pending_crl_number;
+                    }
+                }
+            }
+            else
+            {
+                stage = "fail_step1";
+                crl_num = 0ul;
+            }
+            audit_emit(&audit, KMS_AUDIT_EVT_CRL_PUBLISH, "CRL_PUBLISH", 6, a_result, 0ul, "", "", "", "", crl_num, stage, "");
         }
     }
 

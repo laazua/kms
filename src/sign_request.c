@@ -12,9 +12,11 @@
  */
 #include "sign_request.h"
 
+#include "audit_log.h"
 #include "cert_issuer.h"
 #include "cert_policy.h"
 #include "cert_registry.h"
+#include "crl_publish.h"
 #include "csr_parser.h"
 #include "key_manager.h"
 #include "mem_guard.h"
@@ -47,6 +49,31 @@ static void set_err(char* err, size_t err_cap, const char* msg)
     if (err != NULL && err_cap > 0u)
     {
         (void)snprintf(err, err_cap, "%s", msg);
+    }
+}
+
+static void now_utc_iso8601(char out[32])
+{
+    time_t now = time(NULL);
+    struct tm g;
+    memset(&g, 0, sizeof(g));
+    if (gmtime_r(&now, &g) != NULL)
+    {
+        char tmp[64];
+        int n = snprintf(tmp, sizeof(tmp), "%04d-%02d-%02dT%02d:%02d:%02dZ", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday,
+                         g.tm_hour, g.tm_min, g.tm_sec);
+        if (n > 0 && n < (int)sizeof(tmp))
+        {
+            (void)snprintf(out, 32u, "%.31s", tmp);
+        }
+        else
+        {
+            (void)snprintf(out, 32u, "1970-01-01T00:00:00Z");
+        }
+    }
+    else
+    {
+        (void)snprintf(out, 32u, "1970-01-01T00:00:00Z");
     }
 }
 
@@ -667,6 +694,11 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
     int have_op = 0;
     int have_data = 0;
     int have_key = 0;
+    int have_digest = 0;
+    int have_alg = 0;
+    int have_template = 0;
+    int have_limit = 0;
+    int have_offset = 0;
 
     if (j.pos < j.len && j.s[j.pos] == '}')
     {
@@ -717,6 +749,7 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
         }
         else if (strcmp(key, "digest") == 0)
         {
+            have_digest = 1;
             json_skip_ws(&j);
             if (j.pos < j.len && j.s[j.pos] == '"')
             {
@@ -852,6 +885,7 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
         }
         else if (strcmp(key, "alg") == 0)
         {
+            have_alg = 1;
             json_skip_ws(&j);
             if (j.pos < j.len && j.s[j.pos] == '"')
             {
@@ -887,6 +921,7 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
         }
         else if (strcmp(key, "template") == 0)
         {
+            have_template = 1;
             json_skip_ws(&j);
             size_t start = j.pos;
             if (j.pos < j.len && j.s[j.pos] == 'n')
@@ -1001,6 +1036,7 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
         }
         else if (strcmp(key, "limit") == 0)
         {
+            have_limit = 1;
             long v;
             if (json_parse_int(&j, &v) != 0)
             {
@@ -1011,6 +1047,7 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
         }
         else if (strcmp(key, "offset") == 0)
         {
+            have_offset = 1;
             long v;
             if (json_parse_int(&j, &v) != 0)
             {
@@ -1018,6 +1055,17 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
                 return KMS_SIGN_REQ_ERR_PARSE;
             }
             out->offset = (int)v;
+        }
+        else if (strcmp(key, "reason") == 0)
+        {
+            long v;
+            if (json_parse_int(&j, &v) != 0)
+            {
+                set_err(err, err_cap, "reason 非法");
+                return KMS_SIGN_REQ_ERR_PARSE;
+            }
+            out->revoke_reason = (int)v;
+            out->has_revoke_reason = 1;
         }
         else
         {
@@ -1097,9 +1145,40 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
             return KMS_SIGN_REQ_ERR_INVALID;
         }
     }
+    else if (out->op == KMS_SIGN_OP_CERT_REVOKE)
+    {
+        if (!out->has_serial || !out->has_revoke_reason)
+        {
+            set_err(err, err_cap, "serial/reason 缺失");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        if (out->revoke_reason < 0 || out->revoke_reason > 6)
+        {
+            set_err(err, err_cap, "reason 非法");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        /* 白名单：op, serial, reason */
+        if (have_data || have_key || out->has_fingerprint || have_digest || have_alg || have_template || have_limit ||
+            have_offset)
+        {
+            set_err(err, err_cap, "未知字段");
+            return KMS_SIGN_REQ_ERR_PARSE;
+        }
+    }
+    else if (out->op == KMS_SIGN_OP_CRL_PUBLISH || out->op == KMS_SIGN_OP_CRL_GET)
+    {
+        /* only op */
+        if (have_data || have_key || out->has_serial || out->has_fingerprint || out->has_revoke_reason || have_digest ||
+            have_alg || have_template || have_limit || have_offset)
+        {
+            set_err(err, err_cap, "未知字段");
+            return KMS_SIGN_REQ_ERR_PARSE;
+        }
+    }
     else
     {
-        /* op 5-7: 预留，解析通过，dispatch 返回 UNSUPPORTED */
+        set_err(err, err_cap, "op 非法");
+        return KMS_SIGN_REQ_ERR_INVALID;
     }
 
     return KMS_SIGN_REQ_OK;
@@ -1749,9 +1828,11 @@ static char* build_list_json(const KmsCertRecord* items, size_t count, size_t to
 
 /* ---------------- kms_sign_request_handle ---------------- */
 
-int kms_sign_request_handle(CK_SESSION_HANDLE session, KmsCertRegistry* registry, const KmsSignRequest* req,
-                            KmsSignResponse* out, char* err, size_t err_cap)
+int kms_sign_request_handle_ctx(const KmsSignDispatchCtx* ctx, const KmsSignRequest* req, KmsSignResponse* out,
+                                char* err, size_t err_cap)
 {
+    CK_SESSION_HANDLE session = (ctx != NULL) ? ctx->session : CK_INVALID_HANDLE;
+    KmsCertRegistry* registry = (ctx != NULL) ? ctx->registry : NULL;
     if (req == NULL || out == NULL)
     {
         set_err(err, err_cap, "参数非法");
@@ -1759,11 +1840,216 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, KmsCertRegistry* registry
     }
     memset(out, 0, sizeof(*out));
 
-    /* op 5-7: S6.1 预留，解析/ACL识别但 dispatch 拒绝，不访问 registry，不调用 C_Sign */
-    if (req->op == KMS_SIGN_OP_CERT_REVOKE || req->op == KMS_SIGN_OP_CRL_PUBLISH || req->op == KMS_SIGN_OP_CRL_GET)
+    /* op 5-7: S6.2 实现 */
+    if (req->op == KMS_SIGN_OP_CERT_REVOKE)
     {
-        set_err(err, err_cap, "op 未实现");
-        return KMS_SIGN_REQ_ERR_UNSUPPORTED;
+        if (registry == NULL)
+        {
+            set_err(err, err_cap, "registry 为空");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        if (!req->has_serial || !req->has_revoke_reason)
+        {
+            set_err(err, err_cap, "invalid");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        char revoked_at[32];
+        revoked_at[0] = '\0';
+        int rrc = kms_cert_registry_revoke(registry, req->serial, req->revoke_reason, NULL, err, err_cap);
+        if (rrc == KMS_CERT_REG_OK)
+        {
+            /* fetch record for revoked_at/status in response? we need revoked_at; easiest to query */
+            KmsCertRecord rec;
+            memset(&rec, 0, sizeof(rec));
+            if (kms_cert_registry_query(registry, req->serial, NULL, &rec, err, err_cap) == KMS_CERT_REG_OK)
+            {
+                (void)snprintf(revoked_at, sizeof(revoked_at), "%s", rec.revoked_at);
+            }
+            else
+            {
+                now_utc_iso8601(revoked_at);
+            }
+            kms_cert_record_free(&rec);
+            size_t cap = 256u;
+            out->json_body = (char*)malloc(cap);
+            if (out->json_body == NULL)
+            {
+                set_err(err, err_cap, "oom");
+                return KMS_SIGN_REQ_ERR_SIGN;
+            }
+            (void)snprintf(out->json_body, cap,
+                           "{\"ok\":1,\"op\":5,\"serial\":\"%s\",\"status\":\"revoked\",\"revoked_at\":\"%s\",\"revoke_reason\":%d}",
+                           req->serial, revoked_at, req->revoke_reason);
+            out->json_body_len = strlen(out->json_body);
+            return KMS_SIGN_REQ_OK;
+        }
+        if (rrc == KMS_CERT_REG_ERR_NOT_FOUND)
+        {
+            set_err(err, err_cap, "not_found");
+            return KMS_SIGN_REQ_ERR_NOT_FOUND;
+        }
+        if (rrc == KMS_CERT_REG_ERR_ALREADY_REVOKED)
+        {
+            set_err(err, err_cap, "cert_already_revoked");
+            return KMS_SIGN_REQ_ERR_ALREADY_REVOKED;
+        }
+        if (rrc == KMS_CERT_REG_ERR_NOT_ACTIVE)
+        {
+            set_err(err, err_cap, "cert_not_active");
+            return KMS_SIGN_REQ_ERR_NOT_ACTIVE;
+        }
+        if (rrc == KMS_CERT_REG_ERR_INVALID)
+        {
+            set_err(err, err_cap, "invalid");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        if (rrc == KMS_CERT_REG_ERR_FULL)
+        {
+            set_err(err, err_cap, "registry_full");
+            return KMS_SIGN_REQ_ERR_REGISTRY_FULL;
+        }
+        if (rrc == KMS_CERT_REG_ERR_CORRUPT)
+        {
+            set_err(err, err_cap, "registry_corrupt");
+            return KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT;
+        }
+        set_err(err, err_cap, "revoke failed");
+        return KMS_SIGN_REQ_ERR_SIGN;
+    }
+    if (req->op == KMS_SIGN_OP_CRL_PUBLISH)
+    {
+        if (ctx == NULL || ctx->registry == NULL || ctx->cert_registry_path == NULL || ctx->cert_registry_path[0] == '\0' ||
+            ctx->crl_output_path == NULL || ctx->crl_output_path[0] == '\0' || ctx->crl_validity_seconds < 3600 ||
+            ctx->crl_validity_seconds > 2592000 || ctx->ca_key_id == NULL || ctx->ca_key_id[0] == '\0' ||
+            ctx->session == CK_INVALID_HANDLE)
+        {
+            set_err(err, err_cap, "invalid");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        KmsKeyMeta meta;
+        memset(&meta, 0, sizeof(meta));
+        int krc = kms_key_find_by_label(ctx->session, ctx->ca_key_id, &meta);
+        if (krc != KMS_KEY_OK)
+        {
+            set_err(err, err_cap, "pkcs11");
+            return KMS_SIGN_REQ_ERR_PKCS11;
+        }
+        if (meta.algorithm != KMS_KEY_ALG_RSA && meta.algorithm != KMS_KEY_ALG_ECDSA)
+        {
+            kms_key_meta_free(&meta);
+            set_err(err, err_cap, "invalid");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        uint64_t crl_number = 0u;
+        const char* issuer = (ctx->issuer_cn != NULL && ctx->issuer_cn[0] != '\0') ? ctx->issuer_cn : "KMS Sub CA";
+        int prc = kms_crl_publish(ctx->registry, ctx->cert_registry_path, ctx->crl_output_path, ctx->crl_validity_seconds,
+                                  ctx->session, meta.private_handle, meta.algorithm, issuer, &crl_number, err, err_cap);
+        kms_key_meta_free(&meta);
+        if (prc == KMS_CRL_PUB_OK)
+        {
+            /* read back state for this_update/next_update/stale */
+            KmsCrlState st;
+            char serr[128];
+            int src2 = kms_crl_state_read(ctx->cert_registry_path, &st, serr, sizeof(serr));
+            const char* tu = (src2 == KMS_CRL_PUB_OK) ? st.last_this_update : "";
+            const char* nu = (src2 == KMS_CRL_PUB_OK) ? st.last_next_update : "";
+            int stale = (src2 == KMS_CRL_PUB_OK) ? st.stale : 0;
+            size_t cap = 256u;
+            out->json_body = (char*)malloc(cap);
+            if (out->json_body == NULL)
+            {
+                set_err(err, err_cap, "oom");
+                return KMS_SIGN_REQ_ERR_SIGN;
+            }
+            (void)snprintf(out->json_body, cap,
+                           "{\"ok\":1,\"op\":6,\"crl_number\":%llu,\"this_update\":\"%s\",\"next_update\":\"%s\",\"stale\":%s}",
+                           (unsigned long long)crl_number, tu, nu, stale ? "true" : "false");
+            out->json_body_len = strlen(out->json_body);
+            return KMS_SIGN_REQ_OK;
+        }
+        if (prc == KMS_CRL_PUB_ERR_TOO_LARGE)
+        {
+            set_err(err, err_cap, "crl_too_large");
+            return KMS_SIGN_REQ_ERR_CRL_TOO_LARGE;
+        }
+        if (prc == KMS_CRL_PUB_ERR_STATE)
+        {
+            set_err(err, err_cap, "crl_state_write");
+            return KMS_SIGN_REQ_ERR_CRL_STATE;
+        }
+        set_err(err, err_cap, "crl_publish_failed");
+        return KMS_SIGN_REQ_ERR_CRL_PUBLISH;
+    }
+    if (req->op == KMS_SIGN_OP_CRL_GET)
+    {
+        if (ctx == NULL || ctx->crl_output_path == NULL || ctx->crl_output_path[0] == '\0')
+        {
+            set_err(err, err_cap, "invalid");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        size_t der_len = 0u;
+        int grc = kms_crl_read_published(ctx->crl_output_path, NULL, 0u, &der_len, err, err_cap);
+        if (grc == KMS_CRL_PUB_ERR_NOT_FOUND)
+        {
+            set_err(err, err_cap, "not_found");
+            return KMS_SIGN_REQ_ERR_NOT_FOUND;
+        }
+        if (grc != KMS_CRL_PUB_OK)
+        {
+            set_err(err, err_cap, "crl read failed");
+            return KMS_SIGN_REQ_ERR_SIGN;
+        }
+        unsigned char* der = (unsigned char*)malloc(der_len > 0u ? der_len : 1u);
+        if (der == NULL)
+        {
+            set_err(err, err_cap, "oom");
+            return KMS_SIGN_REQ_ERR_SIGN;
+        }
+        grc = kms_crl_read_published(ctx->crl_output_path, der, der_len, &der_len, err, err_cap);
+        if (grc != KMS_CRL_PUB_OK)
+        {
+            free(der);
+            if (grc == KMS_CRL_PUB_ERR_NOT_FOUND)
+            {
+                set_err(err, err_cap, "not_found");
+                return KMS_SIGN_REQ_ERR_NOT_FOUND;
+            }
+            set_err(err, err_cap, "crl read failed");
+            return KMS_SIGN_REQ_ERR_SIGN;
+        }
+        /* base64 encode */
+        size_t b64_cap = ((der_len + 2u) / 3u) * 4u + 1u;
+        char* b64 = (char*)malloc(b64_cap);
+        if (b64 == NULL)
+        {
+            free(der);
+            set_err(err, err_cap, "oom");
+            return KMS_SIGN_REQ_ERR_SIGN;
+        }
+        int bn = EVP_EncodeBlock((unsigned char*)b64, der, (int)der_len);
+        if (bn < 0)
+        {
+            free(b64);
+            free(der);
+            set_err(err, err_cap, "b64 failed");
+            return KMS_SIGN_REQ_ERR_SIGN;
+        }
+        b64[bn] = '\0';
+        size_t jcap = (size_t)bn + 64u;
+        out->json_body = (char*)malloc(jcap);
+        if (out->json_body == NULL)
+        {
+            free(b64);
+            free(der);
+            set_err(err, err_cap, "oom");
+            return KMS_SIGN_REQ_ERR_SIGN;
+        }
+        (void)snprintf(out->json_body, jcap, "{\"ok\":1,\"crl_der_b64\":\"%s\"}", b64);
+        out->json_body_len = strlen(out->json_body);
+        out->cert_der = der;
+        out->cert_der_len = der_len;
+        free(b64);
+        return KMS_SIGN_REQ_OK;
     }
 
     /* registry 要求：op 2/3/4 必须非 NULL */
@@ -2187,6 +2473,23 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, KmsCertRegistry* registry
         set_err(err, err_cap, "失败");
     }
     return result;
+}
+
+int kms_sign_request_handle(CK_SESSION_HANDLE session, KmsCertRegistry* registry, const KmsSignRequest* req,
+                            KmsSignResponse* out, char* err, size_t err_cap)
+{
+    KmsSignDispatchCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.session = session;
+    ctx.registry = registry;
+    ctx.cert_registry_path = NULL;
+    ctx.crl_output_path = NULL;
+    ctx.crl_validity_seconds = 0;
+    ctx.ca_key_id = NULL;
+    ctx.ca_key_algorithm = 0;
+    ctx.issuer_cn = NULL;
+    ctx.audit = NULL;
+    return kms_sign_request_handle_ctx(&ctx, req, out, err, err_cap);
 }
 
 void kms_sign_response_free(KmsSignResponse* resp)

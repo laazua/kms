@@ -135,9 +135,28 @@ item_from_logs "⑦ 密钥内存零化检查" \
   "tests/unit/test_mem_guard.c" \
   "$UNIT_OK" "$UNIT_LOG" "test_mem_guard"
 
+# S6.2 扩展
+if [ "$UNIT_OK" = "1" ] && has_pass "$UNIT_LOG" "test_cert_registry_revoke" && has_pass "$UNIT_LOG" "test_crl_publish" && has_pass "$UNIT_LOG" "test_config_crl_ops"; then
+  record_item "S6-A 吊销/CRL/运维单元测试" "make unit KMS_TEST_STUB=1 (test_cert_registry_revoke,test_crl_publish,test_config_crl_ops)" "tests/unit/test_cert_registry_revoke.c; tests/unit/test_crl_publish.c; tests/unit/test_config_crl_ops.c" "PASS" "S6单元通过"
+else
+  record_item "S6-A 吊销/CRL/运维单元测试" "make unit KMS_TEST_STUB=1 (test_cert_registry_revoke,test_crl_publish,test_config_crl_ops)" "tests/unit/test_cert_registry_revoke.c; tests/unit/test_crl_publish.c; tests/unit/test_config_crl_ops.c" "FAIL" "缺少关键通过证据"
+fi
+
+if [ "$INT_OK" = "1" ] && has_pass "$INT_LOG" "test_cert_revoke" && has_pass "$INT_LOG" "test_crl_publish_ops"; then
+  record_item "S6-B 吊销/CRL发布集成测试" "make integration KMS_TEST_STUB=1 (test_cert_revoke,test_crl_publish_ops)" "tests/integration/test_cert_revoke.c; tests/integration/test_crl_publish_ops.c" "PASS" "S6集成通过"
+else
+  record_item "S6-B 吊销/CRL发布集成测试" "make integration KMS_TEST_STUB=1 (test_cert_revoke,test_crl_publish_ops)" "tests/integration/test_cert_revoke.c; tests/integration/test_crl_publish_ops.c" "FAIL" "缺少关键通过证据"
+fi
+
+if [ "$REG_OK" = "1" ] && has_pass "$REG_LOG" "test_registry_crl_regression"; then
+  record_item "S6-C 回归不破坏" "make regression KMS_TEST_STUB=1 (test_registry_crl_regression)" "tests/regression/test_registry_crl_regression.c" "PASS" "S6回归通过"
+else
+  record_item "S6-C 回归不破坏" "make regression KMS_TEST_STUB=1 (test_registry_crl_regression)" "tests/regression/test_registry_crl_regression.c" "FAIL" "缺少关键通过证据"
+fi
+
 # 报告
 {
-  echo "# kms-init 7项验收报告"
+  echo "# kms-init 验收报告（含S6扩展）"
   echo ""
   echo "- 时间戳(UTC): $TS"
   echo "- 环境口径: stub (KMS_TEST_STUB=$KMS_TEST_STUB)"
@@ -147,7 +166,7 @@ item_from_logs "⑦ 密钥内存零化检查" \
   echo "- 集成测试套件: $( [ "$INT_OK" = "1" ] && echo PASS || echo FAIL )"
   echo "- 回归测试套件: $( [ "$REG_OK" = "1" ] && echo PASS || echo FAIL )"
   echo ""
-  echo "## 7项结果"
+  echo "## 验收项结果"
   echo ""
   echo "| 验收项 | 命令/测试 | 结果 | 证据路径 | 摘要 |"
   echo "|---|---|---|---|---|"
@@ -157,7 +176,7 @@ item_from_logs "⑦ 密钥内存零化检查" \
   echo ""
   echo "- PASS: $pass_count"
   echo "- FAIL: $fail_count"
-  echo "- 结论: $( [ "$fail_count" -eq 0 ] && echo '7/7 PASS' || echo '存在FAIL' )"
+  echo "- 结论: $( [ "$fail_count" -eq 0 ] && echo 'ALL PASS' || echo '存在FAIL' )"
   echo ""
   echo "## 证据日志"
   echo ""
@@ -175,5 +194,5 @@ if [ "$fail_count" -ne 0 ]; then
   exit 1
 fi
 
-echo "验收通过：7/7 PASS"
+echo "验收通过：ALL PASS"
 exit 0

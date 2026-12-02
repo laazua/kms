@@ -123,3 +123,10 @@
 2. 不可备份/不可导出：HSM 内私钥材料、PIN 明文。
 3. 恢复演练：在测试环境恢复配置与公开材料，验证服务可启动、mTLS 可握手、审计可写入。
 4. 真实 HSM 恢复按厂商授权流程执行（**环境验证项/未在本机验收**）。
+
+## S6.2 CRL 发布与注册表运维（增补）
+
+- `crl_output_path`：CRL DER 发布路径，默认 `data/kms.crl.der`。发布使用 tmp+fsync+rename，权限 0644。
+- `cert_registry_path.state.json`：CRL state sidecar，权限 0600。包含 crl_number/pending/stale；禁止手工编辑。
+- 恢复：服务启动/op6 路径执行 `kms_crl_state_load_recover`；pending number 不复用。
+- 真机 HSM CRL 签名、文件系统权限/备份为**环境验证项**。
