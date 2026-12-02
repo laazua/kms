@@ -500,13 +500,13 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
     /* ---- 6. 会话池获取 + 业务 dispatch ---- */
     if (req.op == KMS_SIGN_OP_SIGN || req.op == KMS_SIGN_OP_ISSUE || req.op == KMS_SIGN_OP_CRL_PUBLISH)
     {
-        rc = kms_pool_acquire(&session);
-        if (rc != KMS_ERR_POOL_OK)
+        int pool_rc = kms_pool_acquire(&session);
+        if (pool_rc != KMS_ERR_POOL_OK)
         {
-            rc = KMS_SIGN_REQ_ERR_PKCS11;
             char tmp[128];
-            (void)snprintf(tmp, sizeof(tmp), "获取 HSM 会话失败(pool_rc=%d)", rc);
+            (void)snprintf(tmp, sizeof(tmp), "获取 HSM 会话失败(pool_rc=%d)", pool_rc);
             set_err(err, err_cap, tmp);
+            rc = KMS_SIGN_REQ_ERR_PKCS11;
             goto fail;
         }
         session_held = 1;
