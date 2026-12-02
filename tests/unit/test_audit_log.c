@@ -38,7 +38,7 @@ int main(void)
     /* 契约常量 */
     CHECK(KMS_AUDIT_OK == 0 && KMS_AUDIT_ERR_INVALID == -1 && KMS_AUDIT_ERR_IO == -2 && KMS_AUDIT_ERR_NOMEM == -3,
           "KMS_AUDIT_* 错误码");
-    CHECK(KMS_AUDIT_LINE_MAX == 512u && KMS_AUDIT_PATH_MAX == 512u && KMS_AUDIT_EVENT_MAX == 32u, "KMS_AUDIT_* 尺寸");
+    CHECK(KMS_AUDIT_LINE_MAX == 1024u && KMS_AUDIT_PATH_MAX == 512u && KMS_AUDIT_EVENT_MAX == 32u, "KMS_AUDIT_* 尺寸");
     CHECK(KMS_SIGN_REQ_MAX_KEY_ID == 64u, "复用 KMS_SIGN_REQ_MAX_KEY_ID");
 
     const char* path = "build/bin/audit_test.log";
@@ -78,6 +78,44 @@ int main(void)
         KmsAuditEvent dirty = ev;
         (void)snprintf(dirty.key_id, sizeof(dirty.key_id), "%s", "k\nPIN=x=1");
         CHECK(kms_audit_event_is_whitelisted(&dirty) == 0, "脏 key_id 不 whitelisted");
+    }
+
+    /* S6.1: 6101-6109 事件名白名单接受 + 非白名单拒绝 + 既有事件不回归 */
+    {
+        static const char* const s61_events[] = {
+            "CERT_ISSUE",          "CERT_ISSUE_REGISTRY_FAIL", "CERT_QUERY",
+            "CERT_LIST",           "REGISTRY_CORRUPT_TAIL",    "REGISTRY_WARNING",
+            "CERT_REVOKE",         "CRL_PUBLISH",              "CRL_PUBLISH_RECOVERED",
+        };
+        KmsAuditEvent e2;
+        size_t i;
+        memset(&e2, 0, sizeof(e2));
+        e2.op = 2;
+        e2.result_code = 0;
+        (void)snprintf(e2.key_id, sizeof(e2.key_id), "%s", "signing-key-1");
+        for (i = 0u; i < sizeof(s61_events) / sizeof(s61_events[0]); ++i)
+        {
+            (void)snprintf(e2.event, sizeof(e2.event), "%s", s61_events[i]);
+            CHECK(kms_audit_event_is_whitelisted(&e2) == 1, "S6.1 事件名应在白名单内");
+        }
+
+        /* 非白名单拒绝 */
+        (void)snprintf(e2.event, sizeof(e2.event), "%s", "UNKNOWN_EVENT");
+        CHECK(kms_audit_event_is_whitelisted(&e2) == 0, "非白名单事件应拒绝");
+        (void)snprintf(e2.event, sizeof(e2.event), "%s", "cert_issue");
+        CHECK(kms_audit_event_is_whitelisted(&e2) == 0, "非白名单大小写变体应拒绝");
+        e2.event[0] = '\0';
+        CHECK(kms_audit_event_is_whitelisted(&e2) == 0, "空事件名应拒绝");
+
+        /* 既有事件不回归 */
+        {
+            static const char* const legacy[] = {"sign", "issue", "ops", "failover", "config"};
+            for (i = 0u; i < sizeof(legacy) / sizeof(legacy[0]); ++i)
+            {
+                (void)snprintf(e2.event, sizeof(e2.event), "%s", legacy[i]);
+                CHECK(kms_audit_event_is_whitelisted(&e2) == 1, "既有事件名应保持白名单兼容");
+            }
+        }
     }
 
     /* write 往返 */

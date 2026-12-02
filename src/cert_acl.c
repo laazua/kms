@@ -288,7 +288,7 @@ done:
 
 int kms_acl_authorize(const KmsAclEntry* entries, size_t count, X509* peer_cert, int op, const char* key_id)
 {
-    if (entries == NULL || peer_cert == NULL || key_id == NULL || key_id[0] == '\0' || count == 0u)
+    if (entries == NULL || peer_cert == NULL || count == 0u)
     {
         return KMS_ACL_ERR_DENIED;
     }
@@ -296,10 +296,26 @@ int kms_acl_authorize(const KmsAclEntry* entries, size_t count, X509* peer_cert,
     {
         return KMS_ACL_ERR_DENIED;
     }
-    if (strlen(key_id) >= KMS_SIGN_REQ_MAX_KEY_ID)
+    int key_required = (op == KMS_SIGN_OP_SIGN || op == KMS_SIGN_OP_ISSUE);
+    if (key_required)
     {
-        return KMS_ACL_ERR_DENIED;
+        if (key_id == NULL || key_id[0] == '\0')
+        {
+            return KMS_ACL_ERR_DENIED;
+        }
+        if (strlen(key_id) >= KMS_SIGN_REQ_MAX_KEY_ID)
+        {
+            return KMS_ACL_ERR_DENIED;
+        }
     }
+    else
+    {
+        if (key_id != NULL && key_id[0] != '\0' && strlen(key_id) >= KMS_SIGN_REQ_MAX_KEY_ID)
+        {
+            return KMS_ACL_ERR_DENIED;
+        }
+    }
+
     char cn[KMS_ACL_SUBJECT_MAX];
     if (peer_cn(peer_cert, cn, sizeof(cn)) != 0)
     {
@@ -320,6 +336,11 @@ int kms_acl_authorize(const KmsAclEntry* entries, size_t count, X509* peer_cert,
         if ((e->allowed_ops & op_bit) == 0u)
         {
             continue;
+        }
+        if (!key_required && (key_id == NULL || key_id[0] == '\0'))
+        {
+            /* 非密钥作用域 op（query/list/revoke/crl）仅校验 CN+op */
+            return KMS_ACL_OK;
         }
         for (size_t k = 0u; k < e->key_id_count && k < KMS_ACL_MAX_KEY_IDS; ++k)
         {

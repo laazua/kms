@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 /*
  * src/sign_request.c — R4-01 REST 签名请求解析与 HSM 委托签名/签发实现
  *
@@ -11,6 +14,7 @@
 
 #include "cert_issuer.h"
 #include "cert_policy.h"
+#include "cert_registry.h"
 #include "csr_parser.h"
 #include "key_manager.h"
 #include "mem_guard.h"
@@ -18,6 +22,7 @@
 
 #include <openssl/asn1.h>
 #include <openssl/bio.h>
+#include <openssl/bn.h>
 #include <openssl/evp.h>
 #include <openssl/objects.h>
 #include <openssl/pem.h>
@@ -28,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #define KMS_SIG_CAP 8192u
 #define KMS_CERT_DER_CAP 8192u
@@ -606,6 +612,32 @@ static int key_is_private_field(const char* key)
     return 0;
 }
 
+static int is_hex_char(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static int is_hex_string(const char* s, size_t min_len, size_t max_len)
+{
+    if (s == NULL)
+    {
+        return 0;
+    }
+    size_t n = strlen(s);
+    if (n < min_len || n > max_len)
+    {
+        return 0;
+    }
+    for (size_t i = 0u; i < n; ++i)
+    {
+        if (!is_hex_char(s[i]))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* ---------------- kms_sign_request_parse ---------------- */
 
 static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* err, size_t err_cap)
@@ -675,7 +707,7 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
                 set_err(err, err_cap, "op 类型非法");
                 return KMS_SIGN_REQ_ERR_PARSE;
             }
-            if (v != KMS_SIGN_OP_SIGN && v != KMS_SIGN_OP_ISSUE)
+            if (v < KMS_SIGN_OP_SIGN || v > KMS_SIGN_OP_CRL_GET)
             {
                 set_err(err, err_cap, "op 非法");
                 return KMS_SIGN_REQ_ERR_INVALID;
@@ -933,6 +965,60 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
                 out->template_json = tcopy;
             }
         }
+        else if (strcmp(key, "serial") == 0)
+        {
+            char sval[KMS_SIGN_REQ_SERIAL_MAX + 8u];
+            size_t slen = 0u;
+            if (json_parse_string(&j, sval, sizeof(sval), &slen) != 0)
+            {
+                set_err(err, err_cap, "serial 非法");
+                return KMS_SIGN_REQ_ERR_PARSE;
+            }
+            if (!is_hex_string(sval, 1u, KMS_SIGN_REQ_SERIAL_MAX))
+            {
+                set_err(err, err_cap, "serial 格式非法");
+                return KMS_SIGN_REQ_ERR_INVALID;
+            }
+            memcpy(out->serial, sval, slen + 1u);
+            out->has_serial = 1;
+        }
+        else if (strcmp(key, "fingerprint_sha256") == 0)
+        {
+            char fval[KMS_SIGN_REQ_FPR_HEX_LEN + 8u];
+            size_t flen = 0u;
+            if (json_parse_string(&j, fval, sizeof(fval), &flen) != 0)
+            {
+                set_err(err, err_cap, "fingerprint_sha256 非法");
+                return KMS_SIGN_REQ_ERR_PARSE;
+            }
+            if (!is_hex_string(fval, KMS_SIGN_REQ_FPR_HEX_LEN, KMS_SIGN_REQ_FPR_HEX_LEN))
+            {
+                set_err(err, err_cap, "fingerprint_sha256 格式非法");
+                return KMS_SIGN_REQ_ERR_INVALID;
+            }
+            memcpy(out->fingerprint_sha256, fval, flen + 1u);
+            out->has_fingerprint = 1;
+        }
+        else if (strcmp(key, "limit") == 0)
+        {
+            long v;
+            if (json_parse_int(&j, &v) != 0)
+            {
+                set_err(err, err_cap, "limit 非法");
+                return KMS_SIGN_REQ_ERR_PARSE;
+            }
+            out->limit = (int)v;
+        }
+        else if (strcmp(key, "offset") == 0)
+        {
+            long v;
+            if (json_parse_int(&j, &v) != 0)
+            {
+                set_err(err, err_cap, "offset 非法");
+                return KMS_SIGN_REQ_ERR_PARSE;
+            }
+            out->offset = (int)v;
+        }
         else
         {
             /* 未知字段一律拒绝 */
@@ -973,15 +1059,47 @@ static int parse_inner(const char* wire, size_t len, KmsSignRequest* out, char* 
         set_err(err, err_cap, "缺 op");
         return KMS_SIGN_REQ_ERR_PARSE;
     }
-    if (!have_data)
+
+    if (out->op == KMS_SIGN_OP_SIGN || out->op == KMS_SIGN_OP_ISSUE)
     {
-        set_err(err, err_cap, "缺 data_b64");
-        return KMS_SIGN_REQ_ERR_PARSE;
+        if (!have_data)
+        {
+            set_err(err, err_cap, "缺 data_b64");
+            return KMS_SIGN_REQ_ERR_PARSE;
+        }
+        if (!have_key)
+        {
+            set_err(err, err_cap, "缺 key_id");
+            return KMS_SIGN_REQ_ERR_PARSE;
+        }
     }
-    if (!have_key)
+    else if (out->op == KMS_SIGN_OP_CERT_QUERY)
     {
-        set_err(err, err_cap, "缺 key_id");
-        return KMS_SIGN_REQ_ERR_PARSE;
+        if (out->has_serial == out->has_fingerprint)
+        {
+            /* 同时为空或同时提供 */
+            set_err(err, err_cap, "serial 与 fingerprint_sha256 必须恰好提供一个");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+    }
+    else if (out->op == KMS_SIGN_OP_CERT_LIST)
+    {
+        /* limit/offset 默认值由 parse 设为 0,0？我们用 -1 表示未设置更好；但结构体已初始化。
+         * 这里：若未在 wire 中出现，保持默认 50/0。我们在 parse 初始化时设默认。 */
+        if (out->limit <= 0 || out->limit > 100)
+        {
+            set_err(err, err_cap, "limit 非法");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        if (out->offset < 0)
+        {
+            set_err(err, err_cap, "offset 非法");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+    }
+    else
+    {
+        /* op 5-7: 预留，解析通过，dispatch 返回 UNSUPPORTED */
     }
 
     return KMS_SIGN_REQ_OK;
@@ -997,6 +1115,8 @@ int kms_sign_request_parse(const char* wire, size_t len, KmsSignRequest* out, ch
     memset(out, 0, sizeof(*out));
     out->digest_nid = NID_sha256;
     out->key_algorithm = KMS_KEY_ALG_RSA;
+    out->limit = 50;
+    out->offset = 0;
 
     int rc = parse_inner(wire, len, out, err, err_cap);
     if (rc != KMS_SIGN_REQ_OK)
@@ -1187,10 +1307,450 @@ static int parse_csr(const unsigned char* data, size_t len, KmsCsrView* view, EV
     return 0;
 }
 
+static char* b64_encode_alloc(const unsigned char* data, size_t len)
+{
+    if (data == NULL || len == 0u)
+    {
+        char* empty = (char*)malloc(1u);
+        if (empty != NULL)
+        {
+            empty[0] = '\0';
+        }
+        return empty;
+    }
+    size_t cap = ((len + 2u) / 3u) * 4u + 1u;
+    char* out = (char*)malloc(cap);
+    if (out == NULL)
+    {
+        return NULL;
+    }
+    int n = EVP_EncodeBlock((unsigned char*)out, data, (int)len);
+    if (n < 0)
+    {
+        free(out);
+        return NULL;
+    }
+    out[n] = '\0';
+    return out;
+}
+
+static void hex_encode_lower(const unsigned char* in, size_t len, char* out, size_t cap)
+{
+    static const char hex[] = "0123456789abcdef";
+    if (out == NULL || cap == 0u)
+    {
+        return;
+    }
+    size_t need = len * 2u + 1u;
+    if (cap < need)
+    {
+        out[0] = '\0';
+        return;
+    }
+    for (size_t i = 0u; i < len; ++i)
+    {
+        out[i * 2u] = hex[(in[i] >> 4) & 0xFu];
+        out[i * 2u + 1u] = hex[in[i] & 0xFu];
+    }
+    out[len * 2u] = '\0';
+}
+
+static int sha256_hex(const unsigned char* data, size_t len, char out_hex[65])
+{
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int md_len = 0u;
+    if (EVP_Digest(data, len, md, &md_len, EVP_sha256(), NULL) != 1 || md_len != 32u)
+    {
+        kms_mem_zeroize(md, sizeof(md));
+        return -1;
+    }
+    hex_encode_lower(md, 32u, out_hex, 65u);
+    kms_mem_zeroize(md, sizeof(md));
+    return 0;
+}
+
+static void asn1_time_to_iso8601(const ASN1_TIME* t, char* out, size_t cap)
+{
+    if (out == NULL || cap == 0u)
+    {
+        return;
+    }
+    out[0] = '\0';
+    if (t == NULL)
+    {
+        return;
+    }
+    BIO* bio = BIO_new(BIO_s_mem());
+    if (bio == NULL)
+    {
+        return;
+    }
+    if (ASN1_TIME_print(bio, t) != 1)
+    {
+        BIO_free(bio);
+        return;
+    }
+    char buf[64];
+    int n = BIO_read(bio, buf, (int)sizeof(buf) - 1);
+    BIO_free(bio);
+    if (n <= 0)
+    {
+        return;
+    }
+    buf[n] = '\0';
+    /* ASN1_TIME_print 典型格式 "MMM DD HH:MM:SS YYYY GMT"；转换为 YYYY-MM-DDTHH:MM:SSZ */
+    struct tm tmv;
+    memset(&tmv, 0, sizeof(tmv));
+    char mon[4] = {0};
+    if (sscanf(buf, "%3s %d %d:%d:%d %d", mon, &tmv.tm_mday, &tmv.tm_hour, &tmv.tm_min, &tmv.tm_sec, &tmv.tm_year) == 6)
+    {
+        static const char* months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+        const char* p = strstr(months, mon);
+        if (p != NULL && ((p - months) % 3) == 0)
+        {
+            tmv.tm_mon = (int)((p - months) / 3);
+            (void)snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02dZ", tmv.tm_year, tmv.tm_mon + 1, tmv.tm_mday,
+                           tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+            return;
+        }
+    }
+    /* 回退：直接复制可打印内容（截断） */
+    (void)snprintf(out, cap, "%s", buf);
+}
+
+static void x509_name_cn(const X509_NAME* name, char* out, size_t cap)
+{
+    if (out == NULL || cap == 0u)
+    {
+        return;
+    }
+    out[0] = '\0';
+    if (name == NULL)
+    {
+        return;
+    }
+    int idx = X509_NAME_get_index_by_NID((X509_NAME*)name, NID_commonName, -1);
+    if (idx < 0)
+    {
+        return;
+    }
+    X509_NAME_ENTRY* e = X509_NAME_get_entry((X509_NAME*)name, idx);
+    if (e == NULL)
+    {
+        return;
+    }
+    ASN1_STRING* d = X509_NAME_ENTRY_get_data(e);
+    if (d == NULL)
+    {
+        return;
+    }
+    unsigned char* utf8 = NULL;
+    int n = ASN1_STRING_to_UTF8(&utf8, d);
+    if (n < 0 || utf8 == NULL)
+    {
+        return;
+    }
+    size_t cpy = (size_t)n;
+    if (cpy >= cap)
+    {
+        cpy = cap - 1u;
+    }
+    memcpy(out, utf8, cpy);
+    out[cpy] = '\0';
+    OPENSSL_free(utf8);
+}
+
+static int cert_record_from_x509(const X509* cert, const unsigned char* der, size_t der_len, const char* key_id,
+                                 KmsCertRecord* out)
+{
+    if (cert == NULL || der == NULL || der_len == 0u || out == NULL)
+    {
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    out->revoke_reason = -1;
+
+    const ASN1_INTEGER* sn = X509_get0_serialNumber(cert);
+    if (sn != NULL)
+    {
+        BIGNUM* bn = ASN1_INTEGER_to_BN(sn, NULL);
+        if (bn != NULL)
+        {
+            char* hex = BN_bn2hex(bn);
+            if (hex != NULL)
+            {
+                /* BN_bn2hex 产生大写；转小写并截断到 64 */
+                size_t hlen = strlen(hex);
+                if (hlen > KMS_CERT_REG_SERIAL_HEX_MAX)
+                {
+                    hlen = KMS_CERT_REG_SERIAL_HEX_MAX;
+                }
+                for (size_t i = 0u; i < hlen; ++i)
+                {
+                    char c = hex[i];
+                    if (c >= 'A' && c <= 'F')
+                    {
+                        c = (char)(c - 'A' + 'a');
+                    }
+                    out->serial[i] = c;
+                }
+                out->serial[hlen] = '\0';
+                OPENSSL_free(hex);
+            }
+            BN_free(bn);
+        }
+    }
+    if (out->serial[0] == '\0')
+    {
+        /* 回退：用指纹前缀不行 - serial 必须来自证书。失败。 */
+        return -1;
+    }
+
+    x509_name_cn(X509_get_subject_name(cert), out->subject_cn, sizeof(out->subject_cn));
+    x509_name_cn(X509_get_issuer_name(cert), out->issuer_cn, sizeof(out->issuer_cn));
+    asn1_time_to_iso8601(X509_get0_notBefore(cert), out->not_before, sizeof(out->not_before));
+    asn1_time_to_iso8601(X509_get0_notAfter(cert), out->not_after, sizeof(out->not_after));
+    if (sha256_hex(der, der_len, out->fingerprint_sha256) != 0)
+    {
+        return -1;
+    }
+    out->cert_der_b64 = b64_encode_alloc(der, der_len);
+    if (out->cert_der_b64 == NULL)
+    {
+        return -1;
+    }
+    out->cert_der_b64_len = strlen(out->cert_der_b64);
+    (void)snprintf(out->status, sizeof(out->status), "active");
+    out->revoked_at[0] = '\0';
+    out->revoke_reason = -1;
+    if (key_id != NULL)
+    {
+        (void)snprintf(out->key_id, sizeof(out->key_id), "%s", key_id);
+    }
+    /* issued_at = now UTC */
+    {
+        time_t now = time(NULL);
+        struct tm g;
+        memset(&g, 0, sizeof(g));
+        if (gmtime_r(&now, &g) != NULL)
+        {
+            char tmp[64];
+            int tn = snprintf(tmp, sizeof(tmp), "%04d-%02d-%02dT%02d:%02d:%02dZ", g.tm_year + 1900, g.tm_mon + 1,
+                              g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec);
+            if (tn > 0 && (size_t)tn < sizeof(out->issued_at))
+            {
+                memcpy(out->issued_at, tmp, (size_t)tn + 1u);
+            }
+        }
+    }
+    return 0;
+}
+
+static char* json_escape_alloc(const char* s)
+{
+    if (s == NULL)
+    {
+        s = "";
+    }
+    size_t n = strlen(s);
+    size_t cap = n * 6u + 1u;
+    char* out = (char*)malloc(cap);
+    if (out == NULL)
+    {
+        return NULL;
+    }
+    size_t o = 0u;
+    for (size_t i = 0u; i < n; ++i)
+    {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\')
+        {
+            out[o++] = '\\';
+            out[o++] = (char)c;
+        }
+        else if (c == '\n')
+        {
+            out[o++] = '\\';
+            out[o++] = 'n';
+        }
+        else if (c == '\r')
+        {
+            out[o++] = '\\';
+            out[o++] = 'r';
+        }
+        else if (c == '\t')
+        {
+            out[o++] = '\\';
+            out[o++] = 't';
+        }
+        else if (c < 0x20u)
+        {
+            o += (size_t)snprintf(out + o, cap - o, "\\u%04x", (unsigned)c);
+        }
+        else
+        {
+            out[o++] = (char)c;
+        }
+    }
+    out[o] = '\0';
+    return out;
+}
+
+static char* build_query_json(const KmsCertRecord* r)
+{
+    if (r == NULL)
+    {
+        return NULL;
+    }
+    char* serial = json_escape_alloc(r->serial);
+    char* subject = json_escape_alloc(r->subject_cn);
+    char* issuer = json_escape_alloc(r->issuer_cn);
+    char* nb = json_escape_alloc(r->not_before);
+    char* na = json_escape_alloc(r->not_after);
+    char* fp = json_escape_alloc(r->fingerprint_sha256);
+    char* b64 = json_escape_alloc(r->cert_der_b64 != NULL ? r->cert_der_b64 : "");
+    char* st = json_escape_alloc(r->status);
+    char* ra = json_escape_alloc(r->revoked_at);
+    char* kid = json_escape_alloc(r->key_id);
+    char* ia = json_escape_alloc(r->issued_at);
+    char* out = NULL;
+    if (!serial || !subject || !issuer || !nb || !na || !fp || !b64 || !st || !ra || !kid || !ia)
+    {
+        goto done;
+    }
+    size_t cap = strlen(b64) + 1024u;
+    out = (char*)malloc(cap);
+    if (out != NULL)
+    {
+        (void)snprintf(out, cap,
+                       "{\"ok\":1,\"op\":3,\"item\":{\"serial\":\"%s\",\"subject_cn\":\"%s\",\"issuer_cn\":\"%s\","
+                       "\"not_before\":\"%s\",\"not_after\":\"%s\",\"fingerprint_sha256\":\"%s\","
+                       "\"cert_der_b64\":\"%s\",\"status\":\"%s\",\"revoked_at\":\"%s\",\"revoke_reason\":%d,"
+                       "\"key_id\":\"%s\",\"issued_at\":\"%s\"}}",
+                       serial, subject, issuer, nb, na, fp, b64, st, ra, r->revoke_reason, kid, ia);
+    }
+done:
+    free(serial);
+    free(subject);
+    free(issuer);
+    free(nb);
+    free(na);
+    free(fp);
+    free(b64);
+    free(st);
+    free(ra);
+    free(kid);
+    free(ia);
+    return out;
+}
+
+static char* build_list_json(const KmsCertRecord* items, size_t count, size_t total, int offset, int limit)
+{
+    /* 估算大小：每项约 512 字节 + 头尾 */
+    size_t cap = 256u + count * 768u;
+    char* out = (char*)malloc(cap);
+    if (out == NULL)
+    {
+        return NULL;
+    }
+    int n = snprintf(out, cap, "{\"ok\":1,\"op\":4,\"total_count\":%zu,\"offset\":%d,\"limit\":%d,\"items\":[",
+                     total, offset, limit);
+    if (n < 0)
+    {
+        free(out);
+        return NULL;
+    }
+    size_t pos = (size_t)n;
+    for (size_t i = 0u; i < count; ++i)
+    {
+        const KmsCertRecord* r = &items[i];
+        char* serial = json_escape_alloc(r->serial);
+        char* subject = json_escape_alloc(r->subject_cn);
+        char* issuer = json_escape_alloc(r->issuer_cn);
+        char* nb = json_escape_alloc(r->not_before);
+        char* na = json_escape_alloc(r->not_after);
+        char* fp = json_escape_alloc(r->fingerprint_sha256);
+        char* st = json_escape_alloc(r->status);
+        char* ra = json_escape_alloc(r->revoked_at);
+        char* kid = json_escape_alloc(r->key_id);
+        char* ia = json_escape_alloc(r->issued_at);
+        if (!serial || !subject || !issuer || !nb || !na || !fp || !st || !ra || !kid || !ia)
+        {
+            free(serial);
+            free(subject);
+            free(issuer);
+            free(nb);
+            free(na);
+            free(fp);
+            free(st);
+            free(ra);
+            free(kid);
+            free(ia);
+            free(out);
+            return NULL;
+        }
+        char item[2048];
+        int m = snprintf(item, sizeof(item),
+                         "%s{\"serial\":\"%s\",\"subject_cn\":\"%s\",\"issuer_cn\":\"%s\",\"not_before\":\"%s\","
+                         "\"not_after\":\"%s\",\"fingerprint_sha256\":\"%s\",\"status\":\"%s\",\"revoked_at\":\"%s\","
+                         "\"revoke_reason\":%d,\"key_id\":\"%s\",\"issued_at\":\"%s\"}",
+                         (i > 0u ? "," : ""), serial, subject, issuer, nb, na, fp, st, ra, r->revoke_reason, kid, ia);
+        free(serial);
+        free(subject);
+        free(issuer);
+        free(nb);
+        free(na);
+        free(fp);
+        free(st);
+        free(ra);
+        free(kid);
+        free(ia);
+        if (m < 0)
+        {
+            free(out);
+            return NULL;
+        }
+        size_t need = pos + (size_t)m + 3u;
+        if (need > cap)
+        {
+            size_t ncap = cap * 2u;
+            while (ncap < need)
+            {
+                ncap *= 2u;
+            }
+            char* tmp = (char*)realloc(out, ncap);
+            if (tmp == NULL)
+            {
+                free(out);
+                return NULL;
+            }
+            out = tmp;
+            cap = ncap;
+        }
+        memcpy(out + pos, item, (size_t)m);
+        pos += (size_t)m;
+    }
+    if (pos + 3u > cap)
+    {
+        char* tmp = (char*)realloc(out, pos + 3u);
+        if (tmp == NULL)
+        {
+            free(out);
+            return NULL;
+        }
+        out = tmp;
+        cap = pos + 3u;
+    }
+    out[pos++] = ']';
+    out[pos++] = '}';
+    out[pos] = '\0';
+    return out;
+}
+
 /* ---------------- kms_sign_request_handle ---------------- */
 
-int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req, KmsSignResponse* out, char* err,
-                            size_t err_cap)
+int kms_sign_request_handle(CK_SESSION_HANDLE session, KmsCertRegistry* registry, const KmsSignRequest* req,
+                            KmsSignResponse* out, char* err, size_t err_cap)
 {
     if (req == NULL || out == NULL)
     {
@@ -1198,6 +1758,111 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
         return KMS_SIGN_REQ_ERR_INVALID;
     }
     memset(out, 0, sizeof(*out));
+
+    /* op 5-7: S6.1 预留，解析/ACL识别但 dispatch 拒绝，不访问 registry，不调用 C_Sign */
+    if (req->op == KMS_SIGN_OP_CERT_REVOKE || req->op == KMS_SIGN_OP_CRL_PUBLISH || req->op == KMS_SIGN_OP_CRL_GET)
+    {
+        set_err(err, err_cap, "op 未实现");
+        return KMS_SIGN_REQ_ERR_UNSUPPORTED;
+    }
+
+    /* registry 要求：op 2/3/4 必须非 NULL */
+    if ((req->op == KMS_SIGN_OP_ISSUE || req->op == KMS_SIGN_OP_CERT_QUERY || req->op == KMS_SIGN_OP_CERT_LIST) &&
+        registry == NULL)
+    {
+        set_err(err, err_cap, "registry 为空");
+        return KMS_SIGN_REQ_ERR_INVALID;
+    }
+
+    if (req->op == KMS_SIGN_OP_CERT_QUERY)
+    {
+        if (req->has_serial == req->has_fingerprint)
+        {
+            set_err(err, err_cap, "serial 与 fingerprint_sha256 必须恰好提供一个");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        KmsCertRecord rec;
+        memset(&rec, 0, sizeof(rec));
+        const char* qserial = req->has_serial ? req->serial : NULL;
+        const char* qfp = req->has_fingerprint ? req->fingerprint_sha256 : NULL;
+        int qrc = kms_cert_registry_query(registry, qserial, qfp, &rec, err, err_cap);
+        if (qrc == KMS_CERT_REG_OK)
+        {
+            out->json_body = build_query_json(&rec);
+            if (out->json_body == NULL)
+            {
+                kms_cert_record_free(&rec);
+                set_err(err, err_cap, "响应构造失败");
+                return KMS_SIGN_REQ_ERR_SIGN;
+            }
+            out->json_body_len = strlen(out->json_body);
+            kms_cert_record_free(&rec);
+            return KMS_SIGN_REQ_OK;
+        }
+        kms_cert_record_free(&rec);
+        if (qrc == KMS_CERT_REG_ERR_NOT_FOUND)
+        {
+            set_err(err, err_cap, "not_found");
+            return KMS_SIGN_REQ_ERR_NOT_FOUND;
+        }
+        if (qrc == KMS_CERT_REG_ERR_CORRUPT)
+        {
+            set_err(err, err_cap, "registry_corrupt");
+            return KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT;
+        }
+        set_err(err, err_cap, "query 失败");
+        return KMS_SIGN_REQ_ERR_INVALID;
+    }
+
+    if (req->op == KMS_SIGN_OP_CERT_LIST)
+    {
+        int limit = req->limit;
+        int offset = req->offset;
+        if (limit <= 0 || limit > 100)
+        {
+            set_err(err, err_cap, "limit 非法");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        if (offset < 0)
+        {
+            set_err(err, err_cap, "offset 非法");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        KmsCertRecord* items = (KmsCertRecord*)calloc((size_t)limit, sizeof(KmsCertRecord));
+        if (items == NULL)
+        {
+            set_err(err, err_cap, "内存不足");
+            return KMS_SIGN_REQ_ERR_SIGN;
+        }
+        size_t out_count = 0u;
+        size_t out_total = 0u;
+        int lrc = kms_cert_registry_list(registry, offset, limit, items, (size_t)limit, &out_count, &out_total, err,
+                                         err_cap);
+        if (lrc != KMS_CERT_REG_OK)
+        {
+            kms_cert_record_free_array(items, (size_t)limit);
+            free(items);
+            if (lrc == KMS_CERT_REG_ERR_CORRUPT)
+            {
+                set_err(err, err_cap, "registry_corrupt");
+                return KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT;
+            }
+            set_err(err, err_cap, "list 失败");
+            return KMS_SIGN_REQ_ERR_INVALID;
+        }
+        out->json_body = build_list_json(items, out_count, out_total, offset, limit);
+        kms_cert_record_free_array(items, (size_t)limit);
+        free(items);
+        if (out->json_body == NULL)
+        {
+            set_err(err, err_cap, "响应构造失败");
+            return KMS_SIGN_REQ_ERR_SIGN;
+        }
+        out->json_body_len = strlen(out->json_body);
+        return KMS_SIGN_REQ_OK;
+    }
+
+    /* SIGN / ISSUE 需要 session 和 key */
     if (session == CK_INVALID_HANDLE)
     {
         set_err(err, err_cap, "会话非法");
@@ -1224,7 +1889,6 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
         return KMS_SIGN_REQ_ERR_INVALID;
     }
 
-    /* 取密钥句柄（按标签；私钥只以句柄出现，应用不持有私钥材料） */
     KmsKeyMeta meta;
     memset(&meta, 0, sizeof(meta));
     int krc = kms_key_find_by_label(session, req->key_id, &meta);
@@ -1234,12 +1898,10 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
         return KMS_SIGN_REQ_ERR_PKCS11;
     }
     CK_OBJECT_HANDLE ca_private_key = meta.private_handle;
-
     int result = KMS_SIGN_REQ_ERR_SIGN;
 
     if (req->op == KMS_SIGN_OP_SIGN)
     {
-        /* 签名临时缓冲 mem_guard 锁定，用后零化 */
         unsigned char* sig = (unsigned char*)malloc(KMS_SIG_CAP);
         if (sig == NULL)
         {
@@ -1261,7 +1923,6 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
                                           req->digest_nid, sig, KMS_SIG_CAP, &sig_len);
         if (sign_rc == KMS_SIGNER_OK && sig_len > 0u && sig_len <= KMS_SIG_CAP)
         {
-            /* 响应缓冲 mem_guard 锁定 */
             unsigned char* resp_sig = (unsigned char*)malloc(sig_len);
             if (resp_sig != NULL)
             {
@@ -1286,12 +1947,10 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
         }
         else
         {
-            /* CK_RV 全检查：C_Sign 失败 → 可控错误码 */
             result = (sign_rc == KMS_SIGNER_ERR_PKCS11 || sign_rc == KMS_SIGNER_ERR_BUF) ? KMS_SIGN_REQ_ERR_PKCS11
                                                                                          : KMS_SIGN_REQ_ERR_SIGN;
             set_err(err, err_cap, "签名失败");
         }
-        /* 临时签名缓冲零化解锁 */
         (void)kms_mem_unlock_zero(sig, KMS_SIG_CAP);
         free(sig);
     }
@@ -1306,7 +1965,6 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
             return KMS_SIGN_REQ_ERR_PARSE;
         }
 
-        /* 模板参数（KmsIssueParams 公开标量子集），可空 */
         const char* tpl = req->template_json;
         char issuer_cn[KMS_CSR_MAX_VALUE];
         char crl_uri[KMS_POLICY_VALUE_MAX];
@@ -1320,7 +1978,6 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
         {
             if (tpl_find_scalar(tpl, "issuer_cn", issuer_cn, sizeof(issuer_cn)) != 0)
             {
-                /* 保持默认 */
                 snprintf(issuer_cn, sizeof(issuer_cn), "%s", KMS_TPL_DEFAULT_ISSUER_CN);
             }
             if (tpl_find_scalar(tpl, "crl_uri", crl_uri, sizeof(crl_uri)) != 0)
@@ -1360,7 +2017,6 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
             snprintf(issuer_cn, sizeof(issuer_cn), "%s", KMS_TPL_DEFAULT_ISSUER_CN);
         }
 
-        /* 最小策略：crl.uri 唯一来源（不从 CSR 取） */
         KmsCertPolicy policy;
         memset(&policy, 0, sizeof(policy));
         policy.count = 1u;
@@ -1388,7 +2044,6 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
             return irc == KMS_ISSUE_ERR_PKCS11 ? KMS_SIGN_REQ_ERR_PKCS11 : KMS_SIGN_REQ_ERR_SIGN;
         }
 
-        /* DER 导出：临时锁定缓冲 + 响应锁定缓冲，用后零化 */
         unsigned char* der_tmp = (unsigned char*)malloc(KMS_CERT_DER_CAP);
         if (der_tmp == NULL)
         {
@@ -1402,10 +2057,84 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
         size_t der_len = 0u;
         int locked_tmp = kms_mem_lock(der_tmp, KMS_CERT_DER_CAP) == KMS_MEM_OK ? 1 : 0;
         int erc = kms_cert_export_der(cert, der_tmp, KMS_CERT_DER_CAP, &der_len);
-        X509_free(cert);
-        EVP_PKEY_free(subject_key);
         if (erc == KMS_ISSUE_OK && der_len > 0u)
         {
+            /* 先登记注册表；失败则不返回成功、不返回证书 */
+            KmsCertRecord rec;
+            int rec_ok = cert_record_from_x509(cert, der_tmp, der_len, req->key_id, &rec);
+            X509_free(cert);
+            cert = NULL;
+            EVP_PKEY_free(subject_key);
+            subject_key = NULL;
+            if (rec_ok != 0)
+            {
+                kms_cert_record_free(&rec);
+                if (locked_tmp)
+                {
+                    (void)kms_mem_unlock_zero(der_tmp, KMS_CERT_DER_CAP);
+                }
+                else
+                {
+                    kms_mem_zeroize(der_tmp, KMS_CERT_DER_CAP);
+                }
+                free(der_tmp);
+                kms_key_meta_free(&meta);
+                set_err(err, err_cap, "证书元数据提取失败");
+                return KMS_SIGN_REQ_ERR_REGISTRY_WRITE;
+            }
+
+            int arc = kms_cert_registry_append_issue(registry, &rec, err, err_cap);
+            if (arc != KMS_CERT_REG_OK)
+            {
+                int ret = KMS_SIGN_REQ_ERR_REGISTRY_WRITE;
+                if (arc == KMS_CERT_REG_ERR_DUPLICATE_SERIAL)
+                {
+                    set_err(err, err_cap, "cert_serial_duplicate");
+                    ret = KMS_SIGN_REQ_ERR_INVALID;
+                }
+                else if (arc == KMS_CERT_REG_ERR_FULL)
+                {
+                    set_err(err, err_cap, "registry_full");
+                    ret = KMS_SIGN_REQ_ERR_REGISTRY_FULL;
+                }
+                else if (arc == KMS_CERT_REG_ERR_CORRUPT)
+                {
+                    set_err(err, err_cap, "registry_corrupt");
+                    ret = KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT;
+                }
+                else
+                {
+                    set_err(err, err_cap, "registry_write");
+                    ret = KMS_SIGN_REQ_ERR_REGISTRY_WRITE;
+                }
+                /* 记录登记失败审计所需元数据通过 err 不够；rest_server 根据 rc 写审计。
+                 * 将关键信息编码到 err 供 rest_server? 不，err 是文本。我们在 rest_server
+                 * 侧基于返回码和 req/rec 做不到，因为 rec 已释放。为满足 spec-6:108，
+                 * 这里把 serial/fp/subject_cn 存入一个静态线程局部？不优雅。
+                 * 简化：在 rest_server 处理 -9 时从 req 中取不到 serial/fp - 但我们有 der_tmp。
+                 * 更好的做法：把 audit 写在这里？但没有 audit log 句柄。
+                 * 折中：将失败元数据附加到 err 为 "registry_write|serial=...|fp=...|subject_cn=..." 不暴露敏感信息（都是公开证书元数据）。rest_server 可解析。 */
+                if (ret == KMS_SIGN_REQ_ERR_REGISTRY_WRITE)
+                {
+                    /* err 已被 set_err 覆盖；附加公开元数据供审计 */
+                    (void)snprintf(err, err_cap, "registry_write serial=%s fp=%s cn=%s", rec.serial,
+                                   rec.fingerprint_sha256, rec.subject_cn);
+                }
+                kms_cert_record_free(&rec);
+                if (locked_tmp)
+                {
+                    (void)kms_mem_unlock_zero(der_tmp, KMS_CERT_DER_CAP);
+                }
+                else
+                {
+                    kms_mem_zeroize(der_tmp, KMS_CERT_DER_CAP);
+                }
+                free(der_tmp);
+                kms_key_meta_free(&meta);
+                return ret;
+            }
+            kms_cert_record_free(&rec);
+
             unsigned char* resp_der = (unsigned char*)malloc(der_len);
             if (resp_der != NULL)
             {
@@ -1430,6 +2159,8 @@ int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req
         }
         else
         {
+            X509_free(cert);
+            EVP_PKEY_free(subject_key);
             result = KMS_SIGN_REQ_ERR_SIGN;
             set_err(err, err_cap, "证书 DER 导出失败");
         }
@@ -1483,5 +2214,11 @@ void kms_sign_response_free(KmsSignResponse* resp)
         free(resp->cert_der);
         resp->cert_der = NULL;
         resp->cert_der_len = 0u;
+    }
+    if (resp->json_body != NULL)
+    {
+        free(resp->json_body);
+        resp->json_body = NULL;
+        resp->json_body_len = 0u;
     }
 }

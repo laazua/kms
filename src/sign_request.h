@@ -14,6 +14,8 @@
 
 #include <stddef.h>
 
+typedef struct KmsCertRegistry KmsCertRegistry; /* forward decl，S6.1 证书注册表 */
+
 #define KMS_SIGN_REQ_OK 0
 #define KMS_SIGN_REQ_ERR_INVALID (-1)
 #define KMS_SIGN_REQ_ERR_PARSE (-2)
@@ -21,20 +23,41 @@
 #define KMS_SIGN_REQ_ERR_DENIED (-4)
 #define KMS_SIGN_REQ_ERR_SIGN (-5)
 #define KMS_SIGN_REQ_ERR_PKCS11 (-6)
+#define KMS_SIGN_REQ_ERR_UNSUPPORTED (-7)       /* op 5-7 S6.1 预留拒绝 */
+#define KMS_SIGN_REQ_ERR_NOT_FOUND (-8)         /* CERT_QUERY 不存在 */
+#define KMS_SIGN_REQ_ERR_REGISTRY_WRITE (-9)    /* 登记写入失败 */
+#define KMS_SIGN_REQ_ERR_REGISTRY_FULL (-10)    /* 注册表满 */
+#define KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT (-11) /* 注册表损坏 */
+
 #define KMS_SIGN_OP_SIGN 1
 #define KMS_SIGN_OP_ISSUE 2
+#define KMS_SIGN_OP_CERT_QUERY 3
+#define KMS_SIGN_OP_CERT_LIST 4
+#define KMS_SIGN_OP_CERT_REVOKE 5  /* S6.1 预留，dispatch 返回 UNSUPPORTED */
+#define KMS_SIGN_OP_CRL_PUBLISH 6  /* S6.1 预留 */
+#define KMS_SIGN_OP_CRL_GET 7      /* S6.1 预留 */
+
 #define KMS_SIGN_REQ_MAX_DATA 1048576u
 #define KMS_SIGN_REQ_MAX_KEY_ID 64u
+#define KMS_SIGN_REQ_SERIAL_MAX 64u
+#define KMS_SIGN_REQ_FPR_HEX_LEN 64u
 
 typedef struct KmsSignRequest
 {
-    int op;                               /* KMS_SIGN_OP_SIGN / KMS_SIGN_OP_ISSUE */
+    int op;                               /* KMS_SIGN_OP_SIGN / KMS_SIGN_OP_ISSUE / CERT_QUERY/LIST/... */
     int digest_nid;                       /* NID_sha256 等 OpenSSL 摘要 NID */
     const unsigned char* data;            /* 待签数据或摘要（公开材料）；op=ISSUE 时为 CSR（DER/PEM） */
     size_t data_len;                      /* 0 < data_len <= KMS_SIGN_REQ_MAX_DATA */
     char key_id[KMS_SIGN_REQ_MAX_KEY_ID]; /* 密钥标识/标签，非私钥 */
     int key_algorithm;                    /* KMS_KEY_ALG_RSA / KMS_KEY_ALG_ECDSA */
     const char* template_json;            /* 模板参数（KmsIssueParams 公开字段子集），可空 */
+    /* S6.1 新增 */
+    char serial[KMS_SIGN_REQ_SERIAL_MAX + 1];              /* CERT_QUERY: hex 1-64 */
+    int has_serial;                                         /* 0/1 */
+    char fingerprint_sha256[KMS_SIGN_REQ_FPR_HEX_LEN + 1]; /* CERT_QUERY: hex 64 */
+    int has_fingerprint;                                    /* 0/1 */
+    int limit;                                              /* CERT_LIST: 默认50 */
+    int offset;                                             /* CERT_LIST: 默认0 */
 } KmsSignRequest;
 
 typedef struct KmsSignResponse
@@ -43,11 +66,14 @@ typedef struct KmsSignResponse
     size_t sig_len;
     unsigned char* cert_der; /* ISSUE 响应：证书 DER，调用方释放 */
     size_t cert_der_len;
+    /* S6.1 新增：query/list JSON 响应体（UTF-8, NUL 结尾），调用方 kms_sign_response_free 释放 */
+    char* json_body;
+    size_t json_body_len;
 } KmsSignResponse;
 
 int kms_sign_request_parse(const char* wire, size_t len, KmsSignRequest* out, char* err, size_t err_cap);
-int kms_sign_request_handle(CK_SESSION_HANDLE session, const KmsSignRequest* req, KmsSignResponse* out, char* err,
-                            size_t err_cap);
+int kms_sign_request_handle(CK_SESSION_HANDLE session, KmsCertRegistry* registry, const KmsSignRequest* req,
+                            KmsSignResponse* out, char* err, size_t err_cap);
 void kms_sign_response_free(KmsSignResponse* resp);
 int kms_sign_wire_no_private_field(const char* wire, size_t len); /* 仅测试用 */
 

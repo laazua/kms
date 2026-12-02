@@ -102,7 +102,7 @@ int main(void)
     KmsSignResponse resp;
     memset(&resp, 0, sizeof(resp));
     char serr[256];
-    ASSERT(kms_sign_request_handle(session, &req, &resp, serr, sizeof(serr)) == KMS_SIGN_REQ_OK, "签名");
+    ASSERT(kms_sign_request_handle(session, NULL, &req, &resp, serr, sizeof(serr)) == KMS_SIGN_REQ_OK, "签名");
     ASSERT(resp.sig_len > 0u, "签名非空");
     /* 签名位串 base64 供扫描 */
     char sigb64[1024];

@@ -51,4 +51,22 @@ int kms_ops_key_list(CK_SESSION_HANDLE session, KmsKeyMeta* out, size_t cap, siz
 /* 审计日志查询（返回已脱敏内容；调用方先满足 mTLS/ACL） */
 int kms_ops_audit_log(KmsAuditLog* log, char* out, size_t cap, size_t* out_len);
 
+/* S6.1: 注册表/CRL 只读观测（不暴露私钥/PIN/证书 DER） */
+typedef struct KmsOpsRegistryStatus
+{
+    size_t registry_effective_count;
+    int registry_warning;
+    unsigned long crl_number;
+    unsigned long pending_crl_number;
+    int crl_publish_pending;
+    int crl_stale;
+    int crl_warning;
+    char last_crl_this_update[32];
+    char last_crl_next_update[32];
+    int crl_output_exists;
+    int crl_output_readable;
+} KmsOpsRegistryStatus;
+
+int kms_ops_registry_status(const char* cert_registry_path, const char* crl_output_path, KmsOpsRegistryStatus* out);
+
 #endif /* KMS_OPS_ENDPOINTS_H_ */

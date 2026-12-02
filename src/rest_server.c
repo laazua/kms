@@ -1,29 +1,35 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 /*
- * src/rest_server.c — R4-01~03 单连接同步装配实现
+ * src/rest_server.c — R4-01~03/S6.1 单连接同步装配实现
  *
- * 顺序：mTLS 握手（要求客户端证书）→ src/ip_acl 源 IP 校验 → src/cert_acl 证书授权
- * → src/sign_request 解析与签名/签发 → 写回响应；任一步拒绝返回负码并完整释放 SSL/对象/会话。
- * （结构化解析先于证书授权以取得 op/key_id 供 kms_acl_authorize；签名始终在全部检查通过后发起。）
- *
- * 帧格式：4 字节大端长度 + 载荷。响应为小 JSON：
- *   SIGN: {"ok":1,"sig_b64":"..."} ; ISSUE: {"ok":1,"cert_der_b64":"..."}
- * 响应不含私钥/PIN；审计不记录待签原文与签名位串。
+ * 顺序：mTLS 握手（要求客户端证书）→ src/ip_acl 源 IP 校验 → 请求解析
+ * → src/cert_acl 证书授权 → 打开/使用 cert_registry → 业务 dispatch → 审计记录 → 响应；
+ * 任一步拒绝返回负码并完整释放 SSL/对象/会话/注册表。
+ * S6.1: 新增 CERT_QUERY/CERT_LIST/json_body 响应、注册表、审计事件。
  */
 #include "rest_server.h"
 
+#include "audit_log.h"
 #include "cert_acl.h"
+#include "cert_registry.h"
 #include "ip_acl.h"
 #include "mem_guard.h"
 #include "session_pool.h"
 #include "sign_request.h"
 #include "tls_transport.h"
 
+#include <openssl/bn.h>
 #include <openssl/evp.h>
 #include <openssl/ssl.h>
+#include <openssl/x509.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
 #define KMS_WIRE_SLACK 8192u
 #define KMS_RESP_CAP 32768u
@@ -74,6 +80,13 @@ static void put32be(unsigned char out[4], size_t v)
     out[3] = (unsigned char)(v & 0xFFu);
 }
 
+static int send_frame(SSL* ssl, const unsigned char* payload, size_t len)
+{
+    unsigned char hdr[4];
+    put32be(hdr, len);
+    return (ssl_write_all(ssl, hdr, sizeof(hdr)) == 0 && ssl_write_all(ssl, payload, len) == 0) ? 0 : -1;
+}
+
 static int emit_b64_frame(SSL* ssl, const char* field, const unsigned char* raw, size_t raw_len)
 {
     unsigned char payload[KMS_RESP_CAP];
@@ -95,13 +108,173 @@ static int emit_b64_frame(SSL* ssl, const char* field, const unsigned char* raw,
     {
         return -1;
     }
-    unsigned char hdr[4];
-    put32be(hdr, (size_t)payload_len);
-    int wrc =
-        ssl_write_all(ssl, hdr, sizeof(hdr)) == 0 && ssl_write_all(ssl, payload, (size_t)payload_len) == 0 ? 0 : -1;
+    int wrc = send_frame(ssl, payload, (size_t)payload_len);
     kms_mem_zeroize(payload, sizeof(payload));
     return wrc;
 }
+
+static const char* wire_err_name(int rc)
+{
+    switch (rc)
+    {
+    case KMS_SIGN_REQ_ERR_INVALID:
+        return "invalid";
+    case KMS_SIGN_REQ_ERR_PARSE:
+        return "parse";
+    case KMS_SIGN_REQ_ERR_RANGE:
+        return "range";
+    case KMS_SIGN_REQ_ERR_DENIED:
+        return "denied";
+    case KMS_SIGN_REQ_ERR_SIGN:
+        return "sign";
+    case KMS_SIGN_REQ_ERR_PKCS11:
+        return "pkcs11";
+    case KMS_SIGN_REQ_ERR_UNSUPPORTED:
+        return "unsupported";
+    case KMS_SIGN_REQ_ERR_NOT_FOUND:
+        return "not_found";
+    case KMS_SIGN_REQ_ERR_REGISTRY_WRITE:
+        return "registry_write";
+    case KMS_SIGN_REQ_ERR_REGISTRY_FULL:
+        return "registry_full";
+    case KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT:
+        return "registry_corrupt";
+    default:
+        return "invalid";
+    }
+}
+
+static int emit_error_frame(SSL* ssl, int rc, const char* err_detail)
+{
+    const char* name = wire_err_name(rc);
+    /* duplicate serial: INVALID with cert_serial_duplicate */
+    if (rc == KMS_SIGN_REQ_ERR_INVALID && err_detail != NULL &&
+        strstr(err_detail, "cert_serial_duplicate") != NULL)
+    {
+        name = "cert_serial_duplicate";
+    }
+    char payload[256];
+    int n = snprintf(payload, sizeof(payload), "{\"ok\":0,\"err\":\"%s\"}", name);
+    if (n <= 0 || (size_t)n >= sizeof(payload))
+    {
+        return -1;
+    }
+    return send_frame(ssl, (const unsigned char*)payload, (size_t)n);
+}
+
+static unsigned long now_ms(void)
+{
+    struct timespec ts;
+    (void)clock_gettime(CLOCK_REALTIME, &ts);
+    return (unsigned long)(ts.tv_sec * 1000ul + (unsigned long)(ts.tv_nsec / 1000000ul));
+}
+
+static void audit_emit(KmsAuditLog* audit, int event_code, const char* event, int op, int result_code,
+                       unsigned long session, const char* key_id, const char* serial, const char* fp,
+                       const char* subject_cn)
+{
+    if (audit == NULL || audit->path[0] == '\0')
+    {
+        return;
+    }
+    KmsAuditEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.timestamp_ms = now_ms();
+    ev.event_code = event_code;
+    ev.op = op;
+    ev.result_code = result_code;
+    ev.session = session;
+    ev.object_handle = 0ul;
+    if (key_id != NULL)
+    {
+        (void)snprintf(ev.key_id, sizeof(ev.key_id), "%s", key_id);
+    }
+    if (event != NULL)
+    {
+        (void)snprintf(ev.event, sizeof(ev.event), "%s", event);
+    }
+    if (serial != NULL)
+    {
+        (void)snprintf(ev.serial, sizeof(ev.serial), "%s", serial);
+    }
+    if (fp != NULL)
+    {
+        (void)snprintf(ev.fingerprint_sha256, sizeof(ev.fingerprint_sha256), "%s", fp);
+    }
+    if (subject_cn != NULL)
+    {
+        (void)snprintf(ev.subject_cn, sizeof(ev.subject_cn), "%s", subject_cn);
+    }
+    (void)kms_audit_log_write(audit, &ev);
+}
+
+static void parse_registry_write_err(const char* err, char* serial, size_t sc, char* fp, size_t fc, char* cn,
+                                     size_t cc)
+{
+    if (serial != NULL && sc > 0u)
+    {
+        serial[0] = '\0';
+    }
+    if (fp != NULL && fc > 0u)
+    {
+        fp[0] = '\0';
+    }
+    if (cn != NULL && cc > 0u)
+    {
+        cn[0] = '\0';
+    }
+    if (err == NULL)
+    {
+        return;
+    }
+    const char* p;
+    p = strstr(err, "serial=");
+    if (p != NULL)
+    {
+        p += 7;
+        size_t i = 0u;
+        while (p[i] != '\0' && p[i] != ' ' && i + 1u < sc)
+        {
+            serial[i] = p[i];
+            ++i;
+        }
+        if (sc > 0u)
+        {
+            serial[i] = '\0';
+        }
+    }
+    p = strstr(err, "fp=");
+    if (p != NULL)
+    {
+        p += 3;
+        size_t i = 0u;
+        while (p[i] != '\0' && p[i] != ' ' && i + 1u < fc)
+        {
+            fp[i] = p[i];
+            ++i;
+        }
+        if (fc > 0u)
+        {
+            fp[i] = '\0';
+        }
+    }
+    p = strstr(err, "cn=");
+    if (p != NULL)
+    {
+        p += 3;
+        size_t i = 0u;
+        while (p[i] != '\0' && i + 1u < cc)
+        {
+            cn[i] = p[i];
+            ++i;
+        }
+        if (cc > 0u)
+        {
+            cn[i] = '\0';
+        }
+    }
+}
+
 
 int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* src_ip, char* err, size_t err_cap)
 {
@@ -111,7 +284,10 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         set_err(err, err_cap, "参数非法");
         return KMS_TLS_ERR_INVALID;
     }
-    err[0] = '\0';
+    if (err != NULL && err_cap > 0u)
+    {
+        err[0] = '\0';
+    }
 
     SSL_CTX* ctx = NULL;
     SSL* ssl = NULL;
@@ -124,7 +300,18 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
     size_t wire_len = 0u;
     CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
     int session_held = 0;
+    KmsCertRegistry* registry = NULL;
+    KmsAuditLog audit;
+    int audit_active = 0;
     int rc;
+
+    memset(&audit, 0, sizeof(audit));
+    if (cfg->audit_log_path != NULL && cfg->audit_log_path[0] != '\0')
+    {
+        (void)snprintf(audit.path, sizeof(audit.path), "%s", cfg->audit_log_path);
+        audit.count = 0u;
+        audit_active = 1;
+    }
 
     /* ---- 1. mTLS 握手（要求客户端证书） ---- */
     rc = kms_tls_server_ctx(cfg->ca_file, cfg->server_cert, cfg->server_key, &ctx, err, err_cap);
@@ -194,14 +381,14 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         }
     }
 
-    /* ---- 解析请求（结构化，未知/私钥字段拒绝） ---- */
+    /* ---- 3. 解析请求（结构化，未知/私钥字段拒绝） ---- */
     rc = kms_sign_request_parse((const char*)wire, wire_len, &req, err, err_cap);
     if (rc != KMS_SIGN_REQ_OK)
     {
         goto fail;
     }
 
-    /* ---- 3. 证书访问控制（CN → op + key_id 最小权限） ---- */
+    /* ---- 4. 证书访问控制（CN → op + key_id 最小权限） ---- */
     {
         KmsAclEntry entries[KMS_ACL_MAX_ENTRIES];
         size_t acl_count = 0u;
@@ -227,23 +414,151 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         }
     }
 
-    /* ---- 4. 会话池获取 + 签名/签发 ---- */
-    rc = kms_pool_acquire(&session);
-    if (rc != KMS_ERR_POOL_OK)
+    /* ---- 5. 打开注册表（op 2/3/4 需要；其他可选但打开无害） ---- */
+    if (cfg->cert_registry_path != NULL && cfg->cert_registry_path[0] != '\0')
     {
-        rc = KMS_SIGN_REQ_ERR_PKCS11;
-        set_err(err, err_cap, "获取 HSM 会话失败");
-        goto fail;
+        int rrc = kms_cert_registry_open(cfg->cert_registry_path, &registry, audit_active ? &audit : NULL, err, err_cap);
+        if (rrc != KMS_CERT_REG_OK)
+        {
+            rc = KMS_SIGN_REQ_ERR_REGISTRY_CORRUPT;
+            set_err(err, err_cap, "注册表打开失败");
+            goto fail;
+        }
     }
-    session_held = 1;
 
-    rc = kms_sign_request_handle(session, &req, &resp, err, err_cap);
+    /* ---- 6. 会话池获取 + 业务 dispatch ---- */
+    if (req.op == KMS_SIGN_OP_SIGN || req.op == KMS_SIGN_OP_ISSUE)
+    {
+        rc = kms_pool_acquire(&session);
+        if (rc != KMS_ERR_POOL_OK)
+        {
+            rc = KMS_SIGN_REQ_ERR_PKCS11;
+            set_err(err, err_cap, "获取 HSM 会话失败");
+            goto fail;
+        }
+        session_held = 1;
+    }
+
+    rc = kms_sign_request_handle(session, registry, &req, &resp, err, err_cap);
+
+    /* ---- 7. 审计记录 ---- */
+    if (audit_active)
+    {
+        int a_result = (rc == KMS_SIGN_REQ_OK) ? 0 : rc;
+        if (req.op == KMS_SIGN_OP_ISSUE)
+        {
+            if (rc == KMS_SIGN_REQ_OK)
+            {
+                /* 记录 CERT_ISSUE：从响应证书提取元数据不可直接得；从 registry 查? 简化：记 key_id，serial/fp/cn 留空由 registry 记录? 
+                 * 更好：从 resp.cert_der 解析。 */
+                /* 解析 DER 获取元数据 */
+                const unsigned char* p = resp.cert_der;
+                X509* x = d2i_X509(NULL, &p, (long)resp.cert_der_len);
+                char serial[65] = {0};
+                char fp[65] = {0};
+                char cn[257] = {0};
+                if (x != NULL)
+                {
+                    const ASN1_INTEGER* sn = X509_get0_serialNumber(x);
+                    if (sn != NULL)
+                    {
+                        BIGNUM* bn = ASN1_INTEGER_to_BN(sn, NULL);
+                        if (bn != NULL)
+                        {
+                            char* hex = BN_bn2hex(bn);
+                            if (hex != NULL)
+                            {
+                                size_t hlen = strlen(hex);
+                                if (hlen > 64u)
+                                {
+                                    hlen = 64u;
+                                }
+                                for (size_t i = 0u; i < hlen; ++i)
+                                {
+                                    char c = hex[i];
+                                    serial[i] = (c >= 'A' && c <= 'F') ? (char)(c - 'A' + 'a') : c;
+                                }
+                                serial[hlen] = '\0';
+                                OPENSSL_free(hex);
+                            }
+                            BN_free(bn);
+                        }
+                    }
+                    unsigned char md[32];
+                    unsigned int mdlen = 0u;
+                    if (X509_digest(x, EVP_sha256(), md, &mdlen) == 1 && mdlen == 32u)
+                    {
+                        static const char* hexd = "0123456789abcdef";
+                        for (unsigned int i = 0u; i < 32u; ++i)
+                        {
+                            fp[i * 2u] = hexd[(md[i] >> 4) & 0xFu];
+                            fp[i * 2u + 1u] = hexd[md[i] & 0xFu];
+                        }
+                        fp[64] = '\0';
+                    }
+                    int idx = X509_NAME_get_index_by_NID(X509_get_subject_name(x), NID_commonName, -1);
+                    if (idx >= 0)
+                    {
+                        X509_NAME_ENTRY* e = X509_NAME_get_entry(X509_get_subject_name(x), idx);
+                        ASN1_STRING* d = e ? X509_NAME_ENTRY_get_data(e) : NULL;
+                        if (d != NULL)
+                        {
+                            unsigned char* utf8 = NULL;
+                            int un = ASN1_STRING_to_UTF8(&utf8, d);
+                            if (un > 0 && utf8 != NULL)
+                            {
+                                size_t cpy = (size_t)un < 256u ? (size_t)un : 256u;
+                                memcpy(cn, utf8, cpy);
+                                cn[cpy] = '\0';
+                                OPENSSL_free(utf8);
+                            }
+                        }
+                    }
+                    X509_free(x);
+                }
+                audit_emit(&audit, KMS_AUDIT_EVT_CERT_ISSUE, "CERT_ISSUE", 2, 0, (unsigned long)session, req.key_id,
+                           serial, fp, cn);
+            }
+            else if (rc == KMS_SIGN_REQ_ERR_REGISTRY_WRITE)
+            {
+                char serial[65] = {0};
+                char fp[65] = {0};
+                char cn[257] = {0};
+                parse_registry_write_err(err, serial, sizeof(serial), fp, sizeof(fp), cn, sizeof(cn));
+                audit_emit(&audit, KMS_AUDIT_EVT_CERT_ISSUE_REGISTRY_FAIL, "CERT_ISSUE_REGISTRY_FAIL", 2,
+                           KMS_SIGN_REQ_ERR_REGISTRY_WRITE, (unsigned long)session, req.key_id, serial, fp, cn);
+            }
+        }
+        else if (req.op == KMS_SIGN_OP_CERT_QUERY)
+        {
+            const char* serial = req.has_serial ? req.serial : "";
+            const char* fp = req.has_fingerprint ? req.fingerprint_sha256 : "";
+            audit_emit(&audit, KMS_AUDIT_EVT_CERT_QUERY, "CERT_QUERY", 3, a_result, 0ul, "", serial, fp, "");
+        }
+        else if (req.op == KMS_SIGN_OP_CERT_LIST)
+        {
+            audit_emit(&audit, KMS_AUDIT_EVT_CERT_LIST, "CERT_LIST", 4, a_result, 0ul, "", "", "", "");
+        }
+    }
+
     if (rc != KMS_SIGN_REQ_OK)
     {
+        /* 发送错误响应（尽力） */
+        (void)emit_error_frame(ssl, rc, err);
         goto fail;
     }
 
-    /* ---- 5. 写回响应（仅公开签名/证书，无私钥/PIN） ---- */
+    /* ---- 8. 写回响应 ---- */
+    if (req.op == KMS_SIGN_OP_CERT_QUERY || req.op == KMS_SIGN_OP_CERT_LIST)
+    {
+        if (resp.json_body == NULL || send_frame(ssl, (const unsigned char*)resp.json_body, resp.json_body_len) != 0)
+        {
+            rc = KMS_SIGN_REQ_ERR_SIGN;
+            set_err(err, err_cap, "响应写回失败");
+            goto fail;
+        }
+    }
+    else
     {
         const char* field = req.op == KMS_SIGN_OP_SIGN ? "sig_b64" : "cert_der_b64";
         const unsigned char* raw = req.op == KMS_SIGN_OP_SIGN ? resp.sig : resp.cert_der;
@@ -252,7 +567,7 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
         if (wrc != 0)
         {
             rc = KMS_SIGN_REQ_ERR_SIGN;
-            set_err(err, err_cap, "响应构造/写回失败");
+            set_err(err, err_cap, "响应写回失败");
             goto fail;
         }
     }
@@ -260,10 +575,13 @@ int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* 
     rc = KMS_SIGN_REQ_OK;
 
 fail:
-    /* 完整释放：会话 / 签名响应 / 请求 / wire / X509 / SSL / SSL_CTX */
     if (session_held)
     {
         (void)kms_pool_release(session);
+    }
+    if (registry != NULL)
+    {
+        kms_cert_registry_close(registry);
     }
     kms_sign_response_free(&resp);
     kms_sign_request_free(&req);

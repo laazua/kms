@@ -7,10 +7,13 @@
  */
 #include "ops_endpoints.h"
 
+#include "cert_registry.h"
 #include "pkcs11.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* 会话池探测口径固定：kms_pool_acquire + kms_pool_release 试探；不暴露 PIN/句柄密钥材料 */
 int kms_ops_hsm_session_status(KmsOpsHsmSession* out)
@@ -215,6 +218,58 @@ int kms_ops_audit_log(KmsAuditLog* log, char* out, size_t cap, size_t* out_len)
     if (rc != KMS_AUDIT_OK)
     {
         return (rc == KMS_AUDIT_ERR_INVALID) ? KMS_OPS_ERR_INVALID : KMS_OPS_ERR_UNAVAILABLE;
+    }
+    return KMS_OPS_OK;
+}
+
+int kms_ops_registry_status(const char* cert_registry_path, const char* crl_output_path, KmsOpsRegistryStatus* out)
+{
+    if (out == NULL)
+    {
+        return KMS_OPS_ERR_INVALID;
+    }
+    memset(out, 0, sizeof(*out));
+    out->crl_number = 0ul;
+    out->pending_crl_number = 0ul;
+    out->crl_publish_pending = 0;
+    out->crl_stale = 0;
+    out->crl_warning = 0;
+    out->last_crl_this_update[0] = '\0';
+    out->last_crl_next_update[0] = '\0';
+    out->crl_output_exists = 0;
+    out->crl_output_readable = 0;
+
+    if (cert_registry_path != NULL && cert_registry_path[0] != '\0')
+    {
+        KmsCertRegistry* reg = NULL;
+        char err[128];
+        int rc = kms_cert_registry_open(cert_registry_path, &reg, NULL, err, sizeof(err));
+        if (rc == KMS_CERT_REG_OK)
+        {
+            size_t eff = 0u;
+            int warn = 0;
+            (void)kms_cert_registry_count_effective(reg, &eff, err, sizeof(err));
+            (void)kms_cert_registry_warning(reg, &warn, err, sizeof(err));
+            out->registry_effective_count = eff;
+            out->registry_warning = warn;
+            kms_cert_registry_close(reg);
+        }
+        else
+        {
+            /* 读取失败时保持 0/false，不暴露内部路径 */
+            out->registry_effective_count = 0u;
+            out->registry_warning = 0;
+        }
+    }
+
+    if (crl_output_path != NULL && crl_output_path[0] != '\0')
+    {
+        struct stat st;
+        if (stat(crl_output_path, &st) == 0)
+        {
+            out->crl_output_exists = 1;
+            out->crl_output_readable = (access(crl_output_path, R_OK) == 0) ? 1 : 0;
+        }
     }
     return KMS_OPS_OK;
 }

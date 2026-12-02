@@ -13,14 +13,16 @@
 
 ## doing（实现中）
 
-### 阶段 6：前置接口服务（S6.1，契约已冻结）
-- F6-01 前置接口服务统一调度 — 当前动作：按 sprint-6.1.md 实现调度与测试 — 证据：—
-- F6-02 文件型证书注册表 — 当前动作：实现 cert_registry JSONL/锁/fsync/恢复 — 证据：—
-- F6-03 签发登记闭环 — 当前动作：ISSUE 成功后登记与失败语义 — 证据：—
-- F6-04 证书查询/列表/状态接口 — 当前动作：CERT_QUERY/CERT_LIST 只读接口 — 证据：—
-- F6-07 配置/ACL/审计/运维扩展 — 当前动作：配置键/ACL op3-7/审计事件/ops占位扩展 — 证据：—
+（无）
 
 ## done（已完成）
+
+### 阶段 6：前置接口服务（S6.1）
+- F6-01 前置接口服务统一调度 — 证据：产物 src/rest_server.c
+- F6-02 文件型证书注册表 — 证据：产物 src/cert_registry.c
+- F6-03 签发登记闭环 — 证据：文件 tests/integration/test_cert_issue_registry.c
+- F6-04 证书查询/列表/状态接口 — 证据：文件 tests/integration/test_cert_query_list.c
+- F6-07 配置/ACL/审计/运维扩展 — 证据：产物 src/audit_log.c
 
 ### 阶段 5：测试、审计与部署
 - T5-01 SoftHSM 开发测试 + 真实 HSM 差异说明 + 厂商适配文档 — 证据：产物 docs/design/softhsm-vs-hsm.md

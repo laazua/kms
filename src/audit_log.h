@@ -19,21 +19,36 @@
 #define KMS_AUDIT_ERR_INVALID (-1)
 #define KMS_AUDIT_ERR_IO (-2)
 #define KMS_AUDIT_ERR_NOMEM (-3)
-#define KMS_AUDIT_LINE_MAX 512u
+#define KMS_AUDIT_LINE_MAX 1024u
 #define KMS_AUDIT_PATH_MAX 512u
 #define KMS_AUDIT_EVENT_MAX 32u
+
+/* S6.1 审计事件码（spec-6 §171 白名单） */
+#define KMS_AUDIT_EVT_CERT_ISSUE 6101
+#define KMS_AUDIT_EVT_CERT_ISSUE_REGISTRY_FAIL 6102
+#define KMS_AUDIT_EVT_CERT_QUERY 6103
+#define KMS_AUDIT_EVT_CERT_LIST 6104
+#define KMS_AUDIT_EVT_REGISTRY_CORRUPT_TAIL 6105
+#define KMS_AUDIT_EVT_REGISTRY_WARNING 6106
+#define KMS_AUDIT_EVT_CERT_REVOKE 6107
+#define KMS_AUDIT_EVT_CRL_PUBLISH 6108
+#define KMS_AUDIT_EVT_CRL_PUBLISH_RECOVERED 6109
 
 /* 审计事件字段白名单（唯一可记录字段；无私钥/PIN/待签原文/签名位串/CSR/口令） */
 typedef struct KmsAuditEvent
 {
-    unsigned long timestamp_ms;               /* 时间戳 */
-    int event_code;                           /* 事件类型枚举 */
-    int op;                                   /* KMS_SIGN_OP_SIGN/ISSUE 或运维类型；非密钥 */
-    int result_code;                          /* 结果码 */
-    unsigned long session;                    /* 句柄数字 */
-    unsigned long object_handle;              /* 句柄数字 */
-    char key_id[KMS_SIGN_REQ_MAX_KEY_ID];     /* 密钥标识（非密钥材料） */
-    char event[KMS_AUDIT_EVENT_MAX];          /* 事件名，如 sign/issue/ops/failover/config */
+    unsigned long timestamp_ms;           /* 时间戳 */
+    int event_code;                       /* 事件类型枚举 */
+    int op;                               /* KMS_SIGN_OP_SIGN/ISSUE 或运维类型；非密钥 */
+    int result_code;                      /* 结果码 */
+    unsigned long session;                /* 句柄数字 */
+    unsigned long object_handle;          /* 句柄数字 */
+    char key_id[KMS_SIGN_REQ_MAX_KEY_ID]; /* 密钥标识（非密钥材料） */
+    char event[KMS_AUDIT_EVENT_MAX];      /* 事件名，如 sign/issue/ops/failover/config */
+    /* S6.1 追加：公开非敏感证书元数据 */
+    char serial[65];              /* hex [0-9a-fA-F], 长度 0-64 */
+    char fingerprint_sha256[65];  /* hex [0-9a-fA-F], 长度 0 或 64 */
+    char subject_cn[257];         /* 清洗后的证书 Subject CN，长度 0-256 */
 } KmsAuditEvent;
 
 typedef struct KmsAuditLog

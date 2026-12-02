@@ -40,9 +40,15 @@ typedef struct KmsServerSettings
     char acl_file[KMS_CFG_STR_MAX];
     char ip_acl_file[KMS_CFG_STR_MAX];
     /* R4-06 PIN 获取方式（PIN 本身绝不入配置） */
-    int pin_source;                  /* pin.source=env|file → KMS_PIN_SOURCE_ENV/FILE（AGENT 经 API 注入，不经配置文件） */
+    int pin_source;                      /* pin.source=env|file → KMS_PIN_SOURCE_ENV/FILE（AGENT 经 API 注入，不经配置文件） */
     char pin_env_name[KMS_CFG_STR_MAX];  /* pin.env：环境变量名（值由部署环境注入，本文件不含口令） */
     char pin_file_path[KMS_CFG_STR_MAX]; /* pin.file：受控文件路径（非口令内容） */
+    /* S6.1 新增 */
+    char cert_registry_path[KMS_CFG_STR_MAX]; /* 默认 data/cert-registry.jsonl */
+    char crl_output_path[KMS_CFG_STR_MAX];    /* 默认 data/kms.crl.der，S6.1 仅校验/存储 */
+    int crl_validity_seconds;                 /* 默认 86400，范围 3600-2592000 */
+    int cert_list_default_limit;              /* 默认 50，范围 1-100 */
+    int cert_list_max_limit;                  /* 配置若存在必须等于 100，否则拒绝加载 */
 } KmsServerSettings;
 
 int kms_server_config_load(const char* path, KmsServerSettings* out, char* err, size_t err_cap);

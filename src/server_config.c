@@ -13,9 +13,27 @@
 
 /* 固定键口径（唯一，不留二选一） */
 static const char* const KNOWN_KEYS[] = {
-    "pkcs11.lib",    "pkcs11.token_label", "key.label",   "cert.policy.file", "tls.ca",      "tls.crt",
-    "tls.key",       "tls.min_version",    "listen_addr", "port",             "network_zone", "acl.file",
-    "ip_acl.file",   "pin.source",         "pin.env",     "pin.file",
+    "pkcs11.lib",
+    "pkcs11.token_label",
+    "key.label",
+    "cert.policy.file",
+    "tls.ca",
+    "tls.crt",
+    "tls.key",
+    "tls.min_version",
+    "listen_addr",
+    "port",
+    "network_zone",
+    "acl.file",
+    "ip_acl.file",
+    "pin.source",
+    "pin.env",
+    "pin.file",
+    "cert_registry_path",
+    "crl_output_path",
+    "crl_validity_seconds",
+    "cert_list_default_limit",
+    "cert_list_max_limit",
 };
 #define KNOWN_KEY_COUNT (sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]))
 
@@ -130,6 +148,11 @@ int kms_server_config_load(const char* path, KmsServerSettings* out, char* err, 
     memset(out, 0, sizeof(*out));
     out->tls_min_version = 0;
     out->port = 0;
+    (void)snprintf(out->cert_registry_path, sizeof(out->cert_registry_path), "%s", "data/cert-registry.jsonl");
+    (void)snprintf(out->crl_output_path, sizeof(out->crl_output_path), "%s", "data/kms.crl.der");
+    out->crl_validity_seconds = 86400;
+    out->cert_list_default_limit = 50;
+    out->cert_list_max_limit = 100;
 
     FILE* fp = fopen(path, "r");
     if (fp == NULL)
@@ -275,6 +298,56 @@ int kms_server_config_load(const char* path, KmsServerSettings* out, char* err, 
         {
             rc = copy_value(out->pin_file_path, KMS_CFG_STR_MAX, val) == 0 ? rc : KMS_CFG_ERR_FORMAT;
         }
+        else if (strcmp(key, "cert_registry_path") == 0)
+        {
+            rc = copy_value(out->cert_registry_path, KMS_CFG_STR_MAX, val) == 0 ? rc : KMS_CFG_ERR_FORMAT;
+        }
+        else if (strcmp(key, "crl_output_path") == 0)
+        {
+            rc = copy_value(out->crl_output_path, KMS_CFG_STR_MAX, val) == 0 ? rc : KMS_CFG_ERR_FORMAT;
+        }
+        else if (strcmp(key, "crl_validity_seconds") == 0)
+        {
+            char* endp = NULL;
+            long v = strtol(val, &endp, 10);
+            if (endp == val || *endp != '\0' || v < 3600L || v > 2592000L)
+            {
+                set_err(err, err_cap, "crl_validity_seconds invalid");
+                rc = KMS_CFG_ERR_FORMAT;
+            }
+            else
+            {
+                out->crl_validity_seconds = (int)v;
+            }
+        }
+        else if (strcmp(key, "cert_list_default_limit") == 0)
+        {
+            char* endp = NULL;
+            long v = strtol(val, &endp, 10);
+            if (endp == val || *endp != '\0' || v < 1L || v > 100L)
+            {
+                set_err(err, err_cap, "cert_list_default_limit invalid");
+                rc = KMS_CFG_ERR_FORMAT;
+            }
+            else
+            {
+                out->cert_list_default_limit = (int)v;
+            }
+        }
+        else if (strcmp(key, "cert_list_max_limit") == 0)
+        {
+            char* endp = NULL;
+            long v = strtol(val, &endp, 10);
+            if (endp == val || *endp != '\0' || v != 100L)
+            {
+                set_err(err, err_cap, "cert_list_max_limit must be 100");
+                rc = KMS_CFG_ERR_FORMAT;
+            }
+            else
+            {
+                out->cert_list_max_limit = (int)v;
+            }
+        }
         if (rc != KMS_CFG_OK)
         {
             break;
@@ -329,6 +402,32 @@ int kms_server_config_validate(const KmsServerSettings* cfg, char* err, size_t e
         set_err(err, err_cap, "tls.min_version=1.2");
         return KMS_CFG_ERR_FORMAT;
     }
+    /* S6.1 */
+    if (cfg->cert_registry_path[0] == '\0')
+    {
+        set_err(err, err_cap, "cert_registry_path");
+        return KMS_CFG_ERR_FORMAT;
+    }
+    if (cfg->crl_output_path[0] == '\0')
+    {
+        set_err(err, err_cap, "crl_output_path");
+        return KMS_CFG_ERR_FORMAT;
+    }
+    if (cfg->crl_validity_seconds < 3600 || cfg->crl_validity_seconds > 2592000)
+    {
+        set_err(err, err_cap, "crl_validity_seconds");
+        return KMS_CFG_ERR_FORMAT;
+    }
+    if (cfg->cert_list_default_limit < 1 || cfg->cert_list_default_limit > 100)
+    {
+        set_err(err, err_cap, "cert_list_default_limit");
+        return KMS_CFG_ERR_FORMAT;
+    }
+    if (cfg->cert_list_max_limit != 100)
+    {
+        set_err(err, err_cap, "cert_list_max_limit");
+        return KMS_CFG_ERR_FORMAT;
+    }
     /* pin.source + pin.env|pin.file；PIN 本身不入配置 */
     if (cfg->pin_source != KMS_PIN_SOURCE_ENV && cfg->pin_source != KMS_PIN_SOURCE_FILE)
     {
@@ -361,6 +460,10 @@ int kms_server_config_to_rest(const KmsServerSettings* in, KmsServerConfig* out)
     out->ip_acl_file = in->ip_acl_file;
     out->listen_addr = in->listen_addr;
     out->port = in->port;
+    out->cert_registry_path = in->cert_registry_path;
+    out->audit_log_path = NULL;
+    out->cert_list_default_limit = in->cert_list_default_limit;
+    out->cert_list_max_limit = in->cert_list_max_limit;
     return KMS_CFG_OK;
 }
 

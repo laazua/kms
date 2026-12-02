@@ -1,21 +1,20 @@
 /*
- * src/audit_log.c — R4-05 脱敏审计日志实现。
+ * src/audit_log.c — R4-05/S6.1 脱敏审计日志实现。
  *
- * 固定单行白名单输出；key_id/event 清洗；敏感串扫描；敏感缓冲 kms_mem_zeroize；IO 错误可控；不触碰私钥/PIN。
+ * 固定单行白名单输出；key_id/event/serial/fp/subject_cn 清洗；敏感串扫描；
+ * 敏感缓冲 kms_mem_zeroize；IO 错误可控；不触碰私钥/PIN。
+ * S6.1: 追加 serial/fp/subject_cn 字段，LINE_MAX 1024，事件码 6101-6109。
  */
 #include "audit_log.h"
 
 #include <stdio.h>
 #include <string.h>
 
-/* 敏感子串（小写匹配，大小写不敏感）：命中即不 clean */
 static const char* const SENSITIVE_TOKENS[] = {
-    "pin=",   "pin",     "private",     "secret", "password", "seed",
-    "begin private key", "private key", /* privateKey 由小写化后匹配 privatekey */
-    "privatekey",
+    "pin=",      "pin",         "private", "secret", "password", "seed",
+    "begin private key", "private key", "privatekey",
 };
 
-/* 签名位串/私钥 base64 启发式：长 base64/hex 串（>=64 字符）视为不 clean */
 #define SIG_RUN_MIN 64u
 
 static int is_base64_char(int c)
@@ -44,7 +43,6 @@ static int has_long_base64_run(const char* line)
     return 0;
 }
 
-/* 大小写不敏感子串搜索 */
 static int contains_ci(const char* hay, const char* needle)
 {
     size_t nl = strlen(needle);
@@ -101,7 +99,6 @@ int kms_audit_line_is_clean(const char* line)
     return 1;
 }
 
-/* 字段清洗：仅可打印 ASCII，去 '='，无换行，限长；敏感子串移除；输出 NUL 结尾 */
 static void sanitize_field(char* dst, size_t dst_cap, const char* src, size_t src_max)
 {
     if (dst == NULL || dst_cap == 0u)
@@ -116,11 +113,11 @@ static void sanitize_field(char* dst, size_t dst_cap, const char* src, size_t sr
             unsigned char c = (unsigned char)src[i];
             if (c < 0x20u || c > 0x7Eu)
             {
-                continue; /* 去非可打印 + 换行 */
+                continue;
             }
             if (c == '=')
             {
-                continue; /* 去 = 防字段注入 */
+                continue;
             }
             if (out + 1u < dst_cap)
             {
@@ -129,7 +126,6 @@ static void sanitize_field(char* dst, size_t dst_cap, const char* src, size_t sr
         }
     }
     dst[out] = '\0';
-    /* 敏感串移除：若含敏感 token，整体清空（保守，宁可丢字段不泄漏） */
     for (size_t i = 0u; i < sizeof(SENSITIVE_TOKENS) / sizeof(SENSITIVE_TOKENS[0]); i++)
     {
         if (contains_ci(dst, SENSITIVE_TOKENS[i]))
@@ -141,7 +137,56 @@ static void sanitize_field(char* dst, size_t dst_cap, const char* src, size_t sr
     }
 }
 
-/* 检查字符串在数组内有 NUL 终止 */
+static int is_hex_char(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static int sanitize_hex_field(char* dst, size_t dst_cap, const char* src, size_t max_len, int must_len64)
+{
+    if (dst == NULL || dst_cap == 0u)
+    {
+        return 0;
+    }
+    dst[0] = '\0';
+    if (src == NULL || src[0] == '\0')
+    {
+        return 1; /* 空允许 */
+    }
+    size_t n = 0u;
+    for (size_t i = 0u; src[i] != '\0'; ++i)
+    {
+        unsigned char c = (unsigned char)src[i];
+        if (c < 0x20u || c > 0x7Eu || c == '=' || c == '\n' || c == '\r')
+        {
+            return 0;
+        }
+        if (!is_hex_char((char)c))
+        {
+            return 0;
+        }
+        ++n;
+        if (n > max_len)
+        {
+            return 0;
+        }
+    }
+    if (must_len64 && n != 64u)
+    {
+        return 0;
+    }
+    if (n + 1u > dst_cap)
+    {
+        return 0;
+    }
+    for (size_t i = 0u; i < n; ++i)
+    {
+        dst[i] = src[i];
+    }
+    dst[n] = '\0';
+    return 1;
+}
+
 static int field_terminated(const char* s, size_t cap)
 {
     return memchr(s, '\0', cap) != NULL;
@@ -149,6 +194,24 @@ static int field_terminated(const char* s, size_t cap)
 
 int kms_audit_event_is_whitelisted(const KmsAuditEvent* ev)
 {
+    static const char* const WHITELIST[] = {
+        /* S6.1 事件（spec-6 §171 / sprint-6.1） */
+        "CERT_ISSUE",
+        "CERT_ISSUE_REGISTRY_FAIL",
+        "CERT_QUERY",
+        "CERT_LIST",
+        "REGISTRY_CORRUPT_TAIL",
+        "REGISTRY_WARNING",
+        "CERT_REVOKE",
+        "CRL_PUBLISH",
+        "CRL_PUBLISH_RECOVERED",
+        /* 既有兼容事件 */
+        "sign",
+        "issue",
+        "ops",
+        "failover",
+        "config",
+    };
     if (ev == NULL)
     {
         return 0;
@@ -157,12 +220,17 @@ int kms_audit_event_is_whitelisted(const KmsAuditEvent* ev)
     {
         return 0;
     }
-    /* 敏感串 / 注入字符 → 不 whitelisted（需先清洗再写入） */
-    if (!kms_audit_line_is_clean(ev->key_id) || !kms_audit_line_is_clean(ev->event))
+    if (!field_terminated(ev->serial, sizeof(ev->serial)) ||
+        !field_terminated(ev->fingerprint_sha256, sizeof(ev->fingerprint_sha256)) ||
+        !field_terminated(ev->subject_cn, sizeof(ev->subject_cn)))
     {
         return 0;
     }
-    /* key_id/event 不含 '=' / 换行 */
+    if (!kms_audit_line_is_clean(ev->key_id) || !kms_audit_line_is_clean(ev->event) ||
+        !kms_audit_line_is_clean(ev->subject_cn))
+    {
+        return 0;
+    }
     if (strchr(ev->key_id, '=') != NULL || strchr(ev->key_id, '\n') != NULL || strchr(ev->key_id, '\r') != NULL)
     {
         return 0;
@@ -171,7 +239,39 @@ int kms_audit_event_is_whitelisted(const KmsAuditEvent* ev)
     {
         return 0;
     }
-    return 1;
+    if (strchr(ev->subject_cn, '=') != NULL || strchr(ev->subject_cn, '\n') != NULL || strchr(ev->subject_cn, '\r') != NULL)
+    {
+        return 0;
+    }
+    /* serial/fp: 空或合法 hex */
+    {
+        char tmp[65];
+        if (!sanitize_hex_field(tmp, sizeof(tmp), ev->serial, 64u, 0))
+        {
+            return 0;
+        }
+        if (!sanitize_hex_field(tmp, sizeof(tmp), ev->fingerprint_sha256, 64u, 0))
+        {
+            return 0;
+        }
+        /* fp 若非空必须 64 */
+        if (ev->fingerprint_sha256[0] != '\0' && strlen(ev->fingerprint_sha256) != 64u)
+        {
+            return 0;
+        }
+    }
+    /* 事件名必须在白名单内（字段已清洁） */
+    {
+        size_t i;
+        for (i = 0u; i < sizeof(WHITELIST) / sizeof(WHITELIST[0]); ++i)
+        {
+            if (strcmp(ev->event, WHITELIST[i]) == 0)
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 int kms_audit_log_open(KmsAuditLog* log, const char* path)
@@ -185,7 +285,6 @@ int kms_audit_log_open(KmsAuditLog* log, const char* path)
     {
         return KMS_AUDIT_ERR_INVALID;
     }
-    /* 截断创建 */
     FILE* fp = fopen(path, "w");
     if (fp == NULL)
     {
@@ -207,39 +306,76 @@ int kms_audit_log_write(KmsAuditLog* log, const KmsAuditEvent* ev)
     {
         return KMS_AUDIT_ERR_INVALID;
     }
-    /* 白名单 + 清洗：不可信输入先清洗，输出仍 clean */
     char key_id[KMS_SIGN_REQ_MAX_KEY_ID];
     char event[KMS_AUDIT_EVENT_MAX];
+    char serial[65];
+    char fp[65];
+    char subject_cn[257];
     memset(key_id, 0, sizeof(key_id));
     memset(event, 0, sizeof(event));
+    memset(serial, 0, sizeof(serial));
+    memset(fp, 0, sizeof(fp));
+    memset(subject_cn, 0, sizeof(subject_cn));
     sanitize_field(key_id, sizeof(key_id), ev->key_id, KMS_SIGN_REQ_MAX_KEY_ID - 1u);
     sanitize_field(event, sizeof(event), ev->event, KMS_AUDIT_EVENT_MAX - 1u);
+    sanitize_field(subject_cn, sizeof(subject_cn), ev->subject_cn, 256u);
+    if (!sanitize_hex_field(serial, sizeof(serial), ev->serial, 64u, 0))
+    {
+        /* 非法 hex -> 清空并拒绝 */
+        kms_mem_zeroize(serial, sizeof(serial));
+        kms_mem_zeroize(key_id, sizeof(key_id));
+        kms_mem_zeroize(event, sizeof(event));
+        kms_mem_zeroize(subject_cn, sizeof(subject_cn));
+        return KMS_AUDIT_ERR_INVALID;
+    }
+    if (!sanitize_hex_field(fp, sizeof(fp), ev->fingerprint_sha256, 64u, 0))
+    {
+        kms_mem_zeroize(fp, sizeof(fp));
+        kms_mem_zeroize(serial, sizeof(serial));
+        kms_mem_zeroize(key_id, sizeof(key_id));
+        kms_mem_zeroize(event, sizeof(event));
+        kms_mem_zeroize(subject_cn, sizeof(subject_cn));
+        return KMS_AUDIT_ERR_INVALID;
+    }
+    if (fp[0] != '\0' && strlen(fp) != 64u)
+    {
+        kms_mem_zeroize(fp, sizeof(fp));
+        kms_mem_zeroize(serial, sizeof(serial));
+        kms_mem_zeroize(key_id, sizeof(key_id));
+        kms_mem_zeroize(event, sizeof(event));
+        kms_mem_zeroize(subject_cn, sizeof(subject_cn));
+        return KMS_AUDIT_ERR_INVALID;
+    }
 
     char line[KMS_AUDIT_LINE_MAX];
-    int n = snprintf(line, sizeof(line), "ts=%lu event=%s op=%d result=%d session=%lu object=%lu key_id=%s\n",
-                     ev->timestamp_ms, event, ev->op, ev->result_code, ev->session, ev->object_handle, key_id);
+    int n = snprintf(line, sizeof(line),
+                     "ts=%lu event=%s op=%d result=%d session=%lu object=%lu key_id=%s serial=%s fp=%s subject_cn=%s\n",
+                     ev->timestamp_ms, event, ev->op, ev->result_code, ev->session, ev->object_handle, key_id, serial,
+                     fp, subject_cn);
     if (n <= 0 || (size_t)n >= sizeof(line))
     {
         kms_mem_zeroize(line, sizeof(line));
         return KMS_AUDIT_ERR_INVALID;
     }
-    /* 输出行检查：必须 clean */
     if (kms_audit_line_is_clean(line) != 1)
     {
         kms_mem_zeroize(line, sizeof(line));
         return KMS_AUDIT_ERR_INVALID;
     }
-    FILE* fp = fopen(log->path, "a");
-    if (fp == NULL)
+    FILE* fpw = fopen(log->path, "a");
+    if (fpw == NULL)
     {
         kms_mem_zeroize(line, sizeof(line));
         return KMS_AUDIT_ERR_IO;
     }
-    size_t wrote = fwrite(line, 1u, (size_t)n, fp);
-    int close_rc = fclose(fp);
+    size_t wrote = fwrite(line, 1u, (size_t)n, fpw);
+    int close_rc = fclose(fpw);
     kms_mem_zeroize(line, sizeof(line));
     kms_mem_zeroize(key_id, sizeof(key_id));
     kms_mem_zeroize(event, sizeof(event));
+    kms_mem_zeroize(serial, sizeof(serial));
+    kms_mem_zeroize(fp, sizeof(fp));
+    kms_mem_zeroize(subject_cn, sizeof(subject_cn));
     if (wrote != (size_t)n || close_rc != 0)
     {
         return KMS_AUDIT_ERR_IO;
@@ -262,7 +398,6 @@ int kms_audit_log_read(const KmsAuditLog* log, char* out, size_t cap, size_t* ou
     }
     size_t total = 0u;
     size_t r;
-    /* 留 1 字节给 NUL；读回脱敏内容 */
     while (total + 1u < cap && (r = fread(out + total, 1u, cap - 1u - total, fp)) > 0u)
     {
         total += r;
@@ -286,7 +421,6 @@ int kms_audit_log_close(KmsAuditLog* log)
         return KMS_AUDIT_ERR_INVALID;
     }
     kms_mem_zeroize(log->path, sizeof(log->path));
-    /* count 保留供查询；path 清空防再写 */
     return KMS_AUDIT_OK;
 }
 

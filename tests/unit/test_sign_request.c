@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 /*
  * tests/unit/test_sign_request.c — R4-01 签名请求解析与 HSM 委托单元测试
  *
@@ -10,6 +13,7 @@
 #endif
 
 #include "sign_request.h"
+#include "cert_registry.h"
 
 #include "key_manager.h"
 #include "mem_guard.h"
@@ -22,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define ASSERT(cond, msg)                                                                                              \
     do                                                                                                                 \
@@ -251,7 +256,7 @@ static void test_op_sign_delegation_and_verify(void)
 
     KmsSignResponse resp;
     char err[256];
-    int rc = kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err));
+    int rc = kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err));
     ASSERT(rc == KMS_SIGN_REQ_OK, "op=SIGN 应成功");
     ASSERT(resp.sig != NULL && resp.sig_len > 0u, "应返回签名");
     ASSERT(resp.cert_der == NULL && resp.cert_der_len == 0u, "SIGN 不应返回证书");
@@ -301,7 +306,7 @@ static void test_op_sign_linear_growth(void)
     {
         KmsSignResponse resp;
         char err[256];
-        ASSERT(kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_OK, "签名应成功");
+        ASSERT(kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_OK, "签名应成功");
         kms_sign_response_free(&resp);
     }
     ASSERT(kms_stub_call_count("C_Sign") == base + 3u, "N 次调用 C_Sign 线性递增");
@@ -338,6 +343,14 @@ static void test_op_issue_cert_readable(void)
     size_t csr_len = 0u;
     read_file(CSR_PATH, &csr, &csr_len);
 
+    char regdir[] = "/tmp/kms_sr_XXXXXX";
+    ASSERT(mkdtemp(regdir) != NULL, "mkdtemp");
+    char regpath[256];
+    (void)snprintf(regpath, sizeof(regpath), "%s/reg.jsonl", regdir);
+    KmsCertRegistry* reg = NULL;
+    char rerr[256];
+    ASSERT(kms_cert_registry_open(regpath, &reg, NULL, rerr, sizeof(rerr)) == KMS_CERT_REG_OK, "open reg");
+
     KmsSignRequest req;
     memset(&req, 0, sizeof(req));
     req.op = KMS_SIGN_OP_ISSUE;
@@ -351,7 +364,7 @@ static void test_op_issue_cert_readable(void)
     size_t base = kms_stub_call_count("C_Sign");
     KmsSignResponse resp;
     char err[256];
-    int rc = kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err));
+    int rc = kms_sign_request_handle(s_session, reg, &req, &resp, err, sizeof(err));
     ASSERT(rc == KMS_SIGN_REQ_OK, "op=ISSUE 应成功");
     ASSERT(resp.cert_der != NULL && resp.cert_der_len > 0u, "应返回证书 DER");
     ASSERT(resp.sig == NULL && resp.sig_len == 0u, "ISSUE 不应返回裸签名");
@@ -375,6 +388,9 @@ static void test_op_issue_cert_readable(void)
     ASSERT(kms_stub_call_count("C_Sign") == base + 1u, "签发应 +1 C_Sign");
 
     kms_sign_response_free(&resp);
+    kms_cert_registry_close(reg);
+    (void)unlink(regpath);
+    (void)rmdir(regdir);
     free(csr);
     printf("PASS test_op_issue_cert_readable\n");
 }
@@ -399,14 +415,14 @@ static void test_ckrv_injection(void)
     kms_stub_set_rv("C_Sign", CKR_GENERAL_ERROR);
     KmsSignResponse resp;
     char err[256];
-    int rc = kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err));
+    int rc = kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err));
     ASSERT(rc < 0, "C_Sign CKR_GENERAL_ERROR 应返回负错误码");
     ASSERT(kms_stub_live_object_count() == live_base, "错误路径对象数应回基线");
     kms_stub_set_rv("C_Sign", CKR_OK);
 
     kms_stub_set_rv("C_Sign", CKR_BUFFER_TOO_SMALL);
     memset(&resp, 0, sizeof(resp));
-    rc = kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err));
+    rc = kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err));
     ASSERT(rc < 0, "C_Sign CKR_BUFFER_TOO_SMALL 应返回负错误码");
     ASSERT(kms_stub_live_object_count() == live_base, "错误路径对象数应回基线");
     kms_stub_set_rv("C_Sign", CKR_OK);
@@ -556,7 +572,7 @@ static void test_invalid_args_and_states(void)
     ASSERT(kms_sign_request_parse("x", 1u, NULL, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "空 out");
     /* handle 空参 */
     KmsSignResponse resp;
-    ASSERT(kms_sign_request_handle(s_session, NULL, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "空 req");
+    ASSERT(kms_sign_request_handle(s_session, NULL, NULL, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "空 req");
     /* key not found */
     setup_session();
     memset(&req, 0, sizeof(req));
@@ -567,7 +583,7 @@ static void test_invalid_args_and_states(void)
     req.data_len = 1u;
     snprintf(req.key_id, sizeof(req.key_id), "no-such-key");
     req.key_algorithm = KMS_KEY_ALG_RSA;
-    ASSERT(kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_PKCS11, "密钥不存在");
+    ASSERT(kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_PKCS11, "密钥不存在");
     /* 非法 op */
     memset(&req, 0, sizeof(req));
     req.op = 99;
@@ -577,7 +593,7 @@ static void test_invalid_args_and_states(void)
     snprintf(req.key_id, sizeof(req.key_id), "%s", SIGN_KEY);
     req.key_algorithm = KMS_KEY_ALG_RSA;
     /* key find may succeed then op rejected; order: find first... op checked before find */
-    int rc = kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err));
+    int rc = kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err));
     ASSERT(rc < 0, "非法 op 拒绝");
     /* invalid key_algorithm */
     memset(&req, 0, sizeof(req));
@@ -587,7 +603,7 @@ static void test_invalid_args_and_states(void)
     req.data_len = 1u;
     snprintf(req.key_id, sizeof(req.key_id), "%s", SIGN_KEY);
     req.key_algorithm = 99;
-    ASSERT(kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "非法算法");
+    ASSERT(kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "非法算法");
     /* invalid digest */
     memset(&req, 0, sizeof(req));
     req.op = KMS_SIGN_OP_SIGN;
@@ -596,7 +612,7 @@ static void test_invalid_args_and_states(void)
     req.data_len = 1u;
     snprintf(req.key_id, sizeof(req.key_id), "%s", SIGN_KEY);
     req.key_algorithm = KMS_KEY_ALG_RSA;
-    ASSERT(kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID,
+    ASSERT(kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID,
            "非法 digest");
     /* 空 key_id */
     memset(&req, 0, sizeof(req));
@@ -605,7 +621,7 @@ static void test_invalid_args_and_states(void)
     req.data = d;
     req.data_len = 1u;
     req.key_algorithm = KMS_KEY_ALG_RSA;
-    ASSERT(kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "空 key_id");
+    ASSERT(kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "空 key_id");
     /* 空 data */
     memset(&req, 0, sizeof(req));
     req.op = KMS_SIGN_OP_SIGN;
@@ -614,7 +630,7 @@ static void test_invalid_args_and_states(void)
     req.data_len = 0u;
     snprintf(req.key_id, sizeof(req.key_id), "%s", SIGN_KEY);
     req.key_algorithm = KMS_KEY_ALG_RSA;
-    ASSERT(kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "空 data");
+    ASSERT(kms_sign_request_handle(s_session, NULL, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_INVALID, "空 data");
     /* invalid session */
     memset(&req, 0, sizeof(req));
     req.op = KMS_SIGN_OP_SIGN;
@@ -623,7 +639,7 @@ static void test_invalid_args_and_states(void)
     req.data_len = 1u;
     snprintf(req.key_id, sizeof(req.key_id), "%s", SIGN_KEY);
     req.key_algorithm = KMS_KEY_ALG_RSA;
-    ASSERT(kms_sign_request_handle(0, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_PKCS11, "非法会话");
+    ASSERT(kms_sign_request_handle(0, NULL, &req, &resp, err, sizeof(err)) == KMS_SIGN_REQ_ERR_PKCS11, "非法会话");
     printf("PASS test_invalid_args_and_states\n");
 }
 
@@ -715,6 +731,14 @@ static void test_issue_pem_csr_and_template(void)
     ASSERT(pem != NULL, "alloc");
     ASSERT(fread(pem, 1u, (size_t)sz, fp) == (size_t)sz, "read");
     (void)fclose(fp);
+    char regdir[] = "/tmp/kms_sr2_XXXXXX";
+    ASSERT(mkdtemp(regdir) != NULL, "mkdtemp");
+    char regpath[256];
+    (void)snprintf(regpath, sizeof(regpath), "%s/reg.jsonl", regdir);
+    KmsCertRegistry* reg = NULL;
+    char rerr[256];
+    ASSERT(kms_cert_registry_open(regpath, &reg, NULL, rerr, sizeof(rerr)) == KMS_CERT_REG_OK, "open reg");
+
     KmsSignRequest req;
     memset(&req, 0, sizeof(req));
     req.op = KMS_SIGN_OP_ISSUE;
@@ -727,9 +751,12 @@ static void test_issue_pem_csr_and_template(void)
         "{\"issuer_cn\":\"KMS Sub CA\",\"serial\":9,\"validity_days\":10,\"pathlen\":0,\"crl_uri\":\"http://x/c.pem\"}";
     KmsSignResponse resp;
     char err[256];
-    int rc = kms_sign_request_handle(s_session, &req, &resp, err, sizeof(err));
+    int rc = kms_sign_request_handle(s_session, reg, &req, &resp, err, sizeof(err));
     ASSERT(rc == KMS_SIGN_REQ_OK, "PEM CSR + template 应成功");
     kms_sign_response_free(&resp);
+    kms_cert_registry_close(reg);
+    (void)unlink(regpath);
+    (void)rmdir(regdir);
     free(pem);
     printf("PASS test_issue_pem_csr_and_template\n");
 }

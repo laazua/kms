@@ -21,6 +21,11 @@ typedef struct KmsServerConfig
     const char* ip_acl_file;
     const char* listen_addr; /* 独立网络区绑定地址，config 样例为 127.0.0.1 */
     int port;
+    /* S6.1 新增 */
+    const char* cert_registry_path; /* 必填，非空 */
+    const char* audit_log_path;     /* 可选；非 NULL 时写审计 */
+    int cert_list_default_limit;    /* 默认 50 */
+    int cert_list_max_limit;        /* 必须为 100 */
 } KmsServerConfig;
 
 int kms_rest_server_handle_conn(const KmsServerConfig* cfg, int fd, const char* src_ip, char* err, size_t err_cap);
