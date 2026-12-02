@@ -1,4 +1,4 @@
-*.c.gcov
-*.h.gcov
+*.gcov
 *.gcno
+*.gcda
 target/

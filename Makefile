@@ -59,6 +59,7 @@ check:
 
 clean:
 	@rm -rf target
+	@rm -f *.gcov *.gcno *.gcda
 
 help:
 	@printf '%s\n' \

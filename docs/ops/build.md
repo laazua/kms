@@ -119,3 +119,15 @@ make clean && make build \
 ```
 
 构建仅生成 `target/*.o`；测试/验收用 `make test KMS_TEST_STUB=1`、`make acceptance KMS_TEST_STUB=1`。真实 HSM 行为为**环境验证项/未在本机验收**。
+
+### 7.4 gcov 覆盖率产物路径
+
+`gcov` 默认在当前工作目录生成 `*.gcov`。为避免污染项目根目录，后续覆盖率产物应生成到 `target/gcov/`（或 `target/` 下子目录），不要在根路径生成。
+
+```sh
+mkdir -p target/gcov
+# 在干净构建目录编译/运行后，从 target/gcov 输出
+(cd target/gcov && gcov -b -o ../../<objdir> ../../src/crl_publish.c)
+```
+
+`make clean` 会清理 `target/` 以及根目录残留的 `*.gcov/*.gcno/*.gcda`；`.gitignore` 已忽略 `*.gcov/*.gcno/*.gcda`。
