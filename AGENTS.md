@@ -52,7 +52,7 @@
 - 集成：`make integration`
 - 回归：`make regression`
 - 验收：`make acceptance`
-- 构建：`make build` / `make client`
+- 构建：`make build` / `make client` / `make server`
 - 清理：`make clean`
 
 ## 6. 功能点状态流转（registry.md 为源）
@@ -70,5 +70,5 @@
 
 ## 7. 代码与构建约定
 - 所有具体代码实现放在根目录 `src/`（阶段 1 起的 C 源码 / 头文件 / 构建配置）。
-- 项目操作的唯一入口是根目录 `Makefile`：`make check` / `make test` / `make unit` / `make integration` / `make regression` / `make acceptance` / `make build` / `make client` / `make clean` / `make help`。
+- 项目操作的唯一入口是根目录 `Makefile`：`make check` / `make test` / `make unit` / `make integration` / `make regression` / `make acceptance` / `make build` / `make client` / `make server` / `make clean` / `make help`。
 - 不要直接调用 `tests/run.sh` 或 `docs/harness/checks/*.sh`，它们只是 Makefile 调用的内部脚本。

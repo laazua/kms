@@ -47,8 +47,10 @@ make clean && make build \
   PKCS11_INC=/usr/include/p11-kit-1/p11-kit \
   PKCS11_LIB=/usr/lib64/pkcs11/libsofthsm2.so
 
-# 构建 mTLS 客户端示例
+# 构建 mTLS 客户端/服务端示例
 make client PKCS11_INC=/usr/include/p11-kit-1/p11-kit \
+  PKCS11_LIB=/usr/lib64/pkcs11/libsofthsm2.so
+make server PKCS11_INC=/usr/include/p11-kit-1/p11-kit \
   PKCS11_LIB=/usr/lib64/pkcs11/libsofthsm2.so
 ```
 

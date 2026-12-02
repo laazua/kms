@@ -85,7 +85,7 @@
 
 **可执行步骤**
 1. 启动前检查：配置文件存在、权限正确、PIN 注入已就绪、HSM token 可达（生产环境验证项）。
-2. 启动服务进程（具体启动命令以部署封装为准；本仓库提供库与测试入口，不包含 systemd 单元）。
+2. 启动服务进程（具体启动命令以部署封装为准；本仓库提供库/测试入口与示例 `examples/kms_server_main.c`，可 `make server ...` 生成 `target/kms_server`，不包含 systemd 单元）。
 3. 健康检查：调用 `kms_ops_health`/`kms_ops_hsm_session_status` C API（经 mTLS+ACL+IP 白名单暴露时）；确认 `ready/hsm_session_ok`。
 4. 停止：发送 SIGTERM，等待会话池排空后退出；确认审计日志 flush。
 

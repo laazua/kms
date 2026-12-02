@@ -13,12 +13,14 @@
 | `make help` | 查看目标说明 |
 | `make check` | harness 自检（结构/角色/功能点/证据/轮次） |
 | `make build` | 编译 `src/*.c` 到 `target/*.o` |
+| `make client` | 构建 mTLS 客户端示例（`target/mtls_client_demo`） |
+| `make server` | 构建 mTLS 服务端示例（`target/kms_server`） |
 | `make test` | 全部测试（unit + integration + regression） |
 | `make unit` | 单元测试 |
 | `make integration` | 集成测试 |
 | `make regression` | 回归测试 |
 | `make acceptance` | kms-init 7 项验收脚本，输出 `target/acceptance/acceptance-report.md` |
-| `make clean` | 清理 `target/` |
+| `make clean` | 清理 `target/` 与根目录 `*.gcov/*.gcno/*.gcda` |
 
 > 不要直接调用 `tests/run.sh` 或 `docs/harness/checks/*.sh`，它们是 Makefile 调用的内部脚本。
 
@@ -39,6 +41,10 @@ make clean && make build KMS_TEST_STUB=1
 
 # 生产构建（路径按现场填写）
 make clean && make build PKCS11_INC=/opt/vendor/include PKCS11_LIB='-L/opt/vendor/lib -lvendorpkcs11'
+
+# 客户端/服务端示例（stub）
+make clean && make client KMS_TEST_STUB=1
+make server KMS_TEST_STUB=1
 ```
 
 ## 3. 构建输出（3 类）
@@ -46,6 +52,7 @@ make clean && make build PKCS11_INC=/opt/vendor/include PKCS11_LIB='-L/opt/vendo
 | 类别 | 路径/产物 | 说明 |
 |---|---|---|
 | 目标文件 | `target/*.o` | `src/*.c` 编译产物，由 `make build` 生成 |
+| 示例二进制 | `target/mtls_client_demo`、`target/kms_server` | `make client`/`make server` 生成 |
 | 测试二进制 | `target/bin/<suite>_test_*` | stub 模式下 `tests/run.sh` 编译生成，`target/` 不提交 |
 | 验收报告 | `target/acceptance/acceptance-report.md` | `make acceptance` 生成，含 7 项结果、时间戳、环境口径、Git HEAD、证据日志路径 |
 
