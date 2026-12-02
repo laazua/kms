@@ -6,14 +6,15 @@
 
 ## todo（未实现）
 
-### 阶段 6：前置接口服务（S6.2）
-- F6-05 吊销登记与状态流转 — 验收：见 spec-6.md
-- F6-06 CRL 生成与发布 — 验收：见 spec-6.md
-- F6-08 测试、验收与文档收口 — 验收：见 spec-6.md
+（无）
 
 ## doing（实现中）
 
-（无）
+### 阶段 6：前置接口服务（S6.2，契约已冻结）
+- F6-05 吊销登记与状态流转 — 当前动作：实现吊销状态机/审计/并发控制 — 证据：—
+- F6-06 CRL 生成与发布 — 当前动作：实现 crl_publish/state sidecar/5步事务/恢复 — 证据：—
+- F6-07 配置/ACL/审计/运维扩展 — 当前动作：S6.2收口（crl/ops/who(CN)等），S6.1部分已验收PASS — 证据：—
+- F6-08 测试、验收与文档收口 — 当前动作：S6.2测试/验收脚本/文档收口 — 证据：—
 
 ## done（已完成）
 
@@ -22,7 +23,6 @@
 - F6-02 文件型证书注册表 — 证据：产物 src/cert_registry.c
 - F6-03 签发登记闭环 — 证据：文件 tests/integration/test_cert_issue_registry.c
 - F6-04 证书查询/列表/状态接口 — 证据：文件 tests/integration/test_cert_query_list.c
-- F6-07 配置/ACL/审计/运维扩展 — 证据：产物 src/audit_log.c
 
 ### 阶段 5：测试、审计与部署
 - T5-01 SoftHSM 开发测试 + 真实 HSM 差异说明 + 厂商适配文档 — 证据：产物 docs/design/softhsm-vs-hsm.md

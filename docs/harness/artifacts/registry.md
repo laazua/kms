@@ -51,7 +51,7 @@
 | F6-02 | 文件型证书注册表 | 6 | done | 产物 src/cert_registry.c |
 | F6-03 | 签发登记闭环 | 6 | done | 文件 tests/integration/test_cert_issue_registry.c |
 | F6-04 | 证书查询/列表/状态接口 | 6 | done | 文件 tests/integration/test_cert_query_list.c |
-| F6-05 | 吊销登记与状态流转 | 6 | todo | — |
-| F6-06 | CRL 生成与发布 | 6 | todo | — |
-| F6-07 | 配置/ACL/审计/运维扩展 | 6 | done | 产物 src/audit_log.c |
-| F6-08 | 测试、验收与文档收口 | 6 | todo | — |
+| F6-05 | 吊销登记与状态流转 | 6 | doing | — |
+| F6-06 | CRL 生成与发布 | 6 | doing | — |
+| F6-07 | 配置/ACL/审计/运维扩展 | 6 | doing | —（S6.1部分已验收PASS，S6.2收口中） |
+| F6-08 | 测试、验收与文档收口 | 6 | doing | — |
