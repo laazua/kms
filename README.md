@@ -54,4 +54,17 @@ make server PKCS11_INC=/usr/include/p11-kit-1/p11-kit \
   PKCS11_LIB=/usr/lib64/pkcs11/libsofthsm2.so
 ```
 
+## 运行服务端示例
+
+```sh
+# 准备配置（以 config/kms-server.conf.example 为模板），并注入 PIN 环境变量
+export KMS_PIN='<由受控通道注入>'
+./target/kms_server /path/to/kms-server.conf
+
+# 另一个终端：客户端调用
+./target/mtls_client_demo 127.0.0.1 8443 \
+  target/tls/ca.crt target/tls/client.crt target/tls/client.key \
+  '{"op":1,"digest":"SHA256","data_b64":"aGVsbG8=","key_id":"signing-key","alg":"RSA"}'
+```
+
 常见构建问题见 [构建说明 - 常见构建问题](./docs/ops/build.md#7-常见构建问题)。

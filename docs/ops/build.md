@@ -125,7 +125,9 @@ make clean && make build \
   PKCS11_LIB=/usr/lib64/softhsm/libsofthsm2.so
 ```
 
-构建仅生成 `target/*.o`；测试/验收用 `make test KMS_TEST_STUB=1`、`make acceptance KMS_TEST_STUB=1`。真实 HSM 行为为**环境验证项/未在本机验收**。
+构建仅生成 `target/*.o` 和示例二进制（`make client`/`make server`）；测试/验收用 `make test KMS_TEST_STUB=1`、`make acceptance KMS_TEST_STUB=1`。真实 HSM 行为为**环境验证项/未在本机验收**。
+
+服务端示例启动/使用见 `docs/ops/deployment.md` 第 8 节。
 
 ### 7.4 gcov 覆盖率产物路径
 

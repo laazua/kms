@@ -83,13 +83,53 @@
 
 ## 8. 启动/停止/健康检查
 
-**可执行步骤**
-1. 启动前检查：配置文件存在、权限正确、PIN 注入已就绪、HSM token 可达（生产环境验证项）。
-2. 启动服务进程（具体启动命令以部署封装为准；本仓库提供库/测试入口与示例 `examples/kms_server_main.c`，可 `make server ...` 生成 `target/kms_server`，不包含 systemd 单元）。
-3. 健康检查：调用 `kms_ops_health`/`kms_ops_hsm_session_status` C API（经 mTLS+ACL+IP 白名单暴露时）；确认 `ready/hsm_session_ok`。
-4. 停止：发送 SIGTERM，等待会话池排空后退出；确认审计日志 flush。
+### 8.1 服务端示例（`examples/kms_server_main.c`）
 
-> 真实进程守护、systemd、容器编排为**环境验证项/未在本机验收**。
+**构建**
+
+```sh
+# stub 口径（本机无厂商 HSM）
+make clean && make server KMS_TEST_STUB=1
+
+# 生产/SoftHSM 口径
+make clean && make server \
+  PKCS11_INC=/usr/include/p11-kit-1/p11-kit \
+  PKCS11_LIB=/usr/lib64/pkcs11/libsofthsm2.so
+```
+
+生成：`target/kms_server`。
+
+**启动前准备**
+
+1. 复制 `config/kms-server.conf.example` 为部署配置，填写 `pkcs11.lib`、`pkcs11.token_label`、`key.label`、`tls.*`、`acl.file`、`ip_acl.file`、`cert_registry_path`、`crl_output_path`、`listen_addr`、`port` 等；不写入 PIN/口令字面量。
+2. 准备 mTLS 证书与 ACL/IP 白名单文件；`cert_registry_path` 父目录存在且权限受控。
+3. 注入 PIN（示例仅支持 `pin.source=env`）：`export KMS_PIN='<由受控通道注入>'`（不要写入配置/代码/命令历史）。
+
+**启动**
+
+```sh
+./target/kms_server /path/to/kms-server.conf
+```
+
+监听 `listen_addr:port`，收到 SIGINT/SIGTERM 后停止 accept、清理会话池并退出。
+
+**客户端使用**
+
+```sh
+make client KMS_TEST_STUB=1   # 或生产口径 make client PKCS11_INC=... PKCS11_LIB=...
+./target/mtls_client_demo 127.0.0.1 8443 \
+  target/tls/ca.crt target/tls/client.crt target/tls/client.key \
+  '{"op":1,"digest":"SHA256","data_b64":"aGVsbG8=","key_id":"signing-key","alg":"RSA"}'
+```
+
+请求协议见 `src/sign_request.h`；请求/响应不含私钥/PIN。
+
+**健康检查/停止**
+
+1. 健康检查：`kms_ops_health`/`kms_ops_hsm_session_status` C API（经 mTLS+ACL+IP 白名单暴露时）；确认 `ready/hsm_session_ok`。
+2. 停止：发送 SIGTERM，等待会话池排空后退出；确认审计日志 flush。
+
+> `kms_server_main.c` 为最小示例，不包含 systemd/容器守护、多进程模型；真实进程守护、systemd、容器编排为**环境验证项/未在本机验收**。
 
 ## 9. 网络区与 IP 白名单
 
